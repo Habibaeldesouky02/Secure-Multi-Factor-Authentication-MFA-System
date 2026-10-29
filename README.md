@@ -76,9 +76,3 @@ The project will deliver a working, lightweight authentication engine. It should
 
 ## Team
 
-- Name – role
-- Name – role
-
----
-
-Created as part of *[course name]* at HFT Stuttgart, *[semester]*.

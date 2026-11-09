@@ -1,32 +1,38 @@
-# Secure MFA Login (Python + Streamlit)
+# Secure MFA Login: Email OTP vs. Authenticator App
 
-A custom multi-factor authentication (MFA) module built from scratch in Python and Streamlit, without relying on third-party authentication providers.
+A small web application with a self-built login. After the password, users confirm their identity with a second factor: a code sent by email or a code from an authenticator app. We implement both factors ourselves, attack them in our own lab, and compare the results.
 
-> **Status:** 🚧 In development. University IT security project.
+> **Status:** 🚧 In development. University IT security project (HFT Stuttgart, WS 2026/27).
+> Detailed requirements: [project_requirements.md](project_requirements.md)
 
-## Overview
+## Research question
+
 
 Many applications hand authentication over to an external provider and treat it as a black box. This project builds the whole login flow by hand to show how user identities are actually protected. A password check against hashed credentials is followed by a time-limited one-time password (OTP) delivered by email or SMS.
 
 ## How it works
 
-1. **Credential check.** The username and password are verified against securely hashed passwords stored in a configuration file or an in-memory dictionary. Passwords are never stored in plaintext.
-2. **OTP generation.** After the first step succeeds, the app generates a cryptographically secure, time-bound OTP.
-3. **Out-of-band delivery.** The OTP is sent to the user through an external email or SMS gateway.
-4. **OTP verification.** The user enters the code. It is accepted only if it matches and has not expired.
-5. **Session handling.** The state of the multi-step login (current step, OTP, expiry time) is tracked in `st.session_state`. No persistent backend storage is used.
+1. **Password check.** The username and password are hashed and stored in the database or a file. Only if the password is correct does the login continue.
+2. **Choose the second factor.** The user picks **app** or **mail**.
+   - **Mail:** a 6-digit code is sent by email and is valid for 5 minutes.
+   - **App:** the user enters the current code from an authenticator app (e.g. TOTP, RFC 6238, implemented by us).
+3. **Code check.** The code is accepted only once and only while valid. Failed attempts are counted per account in the database; after 5 failures the account is locked or delayed.
+4. **Session.** After a successful login, the shell server issues a new session ID in an `HttpOnly`, `Secure`, `SameSite` cookie.
 
 ```mermaid
 flowchart LR
-    A[Username + password] --> B{Hash matches?}
+    A[Username + password] --> B{Password correct?}
     B -- No --> A
-    B -- Yes --> C[Generate time-bound OTP]
-    C --> D[Send via email / SMS]
-    D --> E[User enters OTP]
-    E --> F{Valid and not expired?}
-    F -- No --> X[Access denied]
-    F -- Yes --> G[Access granted]
+    B -- Yes --> C{Choose second factor}
+    C -- App --> D[Enter code from authenticator app]
+    C -- Mail --> E[Receive code by email and enter it]
+    D --> F{Code valid?}
+    E --> F
+    F -- No --> X[Count failed attempt]
+    F -- Yes --> G[Logged in]
 ```
+
+"App" requires that the authenticator app has been set up first. "Mail" is always available because every account has an email address.
 
 ## Features
 
@@ -43,19 +49,22 @@ flowchart LR
 - Email or SMS gateway for OTP delivery
 
 ## Getting started
+WORK IN PROGRESS
+
+Might require Docker with Docker Compose, if we use Docker.
 
 ```bash
 git clone https://github.com/Habibaeldesouky02/Secure-Multi-Factor-Authentication-MFA-System.git
 cd Secure-Multi-Factor-Authentication-MFA-System
-pip install -r requirements.txt
-streamlit run app.py
+might cp .env.example .env
+might docker compose up
 ```
 
-> Replace `app.py` with the name of your main file.
+- Application: http://localhost:8000
+- Mailpit (received emails): http://localhost:8025
 
 ### Configuration
-
-Credentials for the email/SMS gateway, such as an SMTP login or an SMS API key, belong in `.streamlit/secrets.toml` and never in the source code. Add this file to `.gitignore` so it is never pushed to GitHub.
+Credentials for the email/OTP App gateway, such as an SMTP login or an app, belong in `.streamlit/secrets.toml` and never in the source code. Add this file to `.gitignore` so it is never pushed to GitHub.
 
 ## Learning objectives
 
@@ -63,7 +72,7 @@ This project bridges the gap between theoretical IT security concepts and practi
 
 **IT security**
 
-- **Vulnerability mitigation:** Understanding and preventing common OWASP vulnerabilities, especially Broken Authentication. The goal is a secure validation flow even without persistent backend storage.
+- **Vulnerability mitigation:** Understanding and preventing common OWASP vulnerabilities, especially Broken Authentication. The goal is a secure validation flow that could work even without persistent backend storage.
 - **Out-of-band verification:** Understanding the benefits and limitations of delivering the second factor by SMS or email, compared with local authenticator apps.
 
 **Implementation**
@@ -76,3 +85,4 @@ The project will deliver a working, lightweight authentication engine. It should
 
 ## Team
 
+Three students of HFT Stuttgart.

@@ -8,7 +8,7 @@ A small web application with a self-built login. After the password, users confi
 ## Research question
 
 
-Many applications hand authentication over to an external provider and treat it as a black box. This project builds the whole login flow by hand to show how user identities are actually protected. A password check against hashed credentials is followed by a time-limited one-time password (OTP) delivered by email or SMS.
+Many applications hand authentication over to an external provider and treat it as a black box. This project builds the whole login flow by hand to show how user identities are actually protected. A password check against hashed credentials is followed by a time-limited one-time password (OTP) delivered by email.
 
 ## How it works
 
@@ -38,7 +38,7 @@ flowchart LR
 
 - Hashed password storage with no plaintext credentials
 - Cryptographically secure OTPs that expire
-- Second factor delivered out of band (email or SMS)
+- Second factor delivered out of band (email or app)
 - Multi-step session handling with `st.session_state`
 - Self-contained, with no database and no external identity provider
 
@@ -46,7 +46,7 @@ flowchart LR
 
 - Python
 - Streamlit
-- Email or SMS gateway for OTP delivery
+- Email or app gateway for OTP delivery
 
 ## Getting started
 WORK IN PROGRESS
@@ -73,7 +73,7 @@ This project bridges the gap between theoretical IT security concepts and practi
 **IT security**
 
 - **Vulnerability mitigation:** Understanding and preventing common OWASP vulnerabilities, especially Broken Authentication. The goal is a secure validation flow that could work even without persistent backend storage.
-- **Out-of-band verification:** Understanding the benefits and limitations of delivering the second factor by SMS or email, compared with local authenticator apps.
+- **Out-of-band verification:** Understanding the benefits and limitations of delivering the second factor by app or email, compared with local authenticator apps.
 
 **Implementation**
 

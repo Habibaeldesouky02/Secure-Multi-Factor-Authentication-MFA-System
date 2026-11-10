@@ -7,5 +7,6 @@ services:
       DB_PATH: /app/data/mfa.db
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@mfa.local}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
     volumes:
       - ./data:/app/data

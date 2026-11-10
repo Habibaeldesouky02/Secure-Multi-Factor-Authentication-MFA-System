@@ -12,12 +12,12 @@ Many applications hand authentication over to an external provider and treat it 
 
 ## How it works
 
-1. **Password check.** The username and password are hashed and stored in the database or a file. Only if the password is correct does the login continue.
+1. **Password check.** Accounts are stored in a SQLite database. Passwords are stored only as hashes, and email addresses only in protected form. Only if the password is correct does the login continue.
 2. **Choose the second factor.** The user picks **app** or **mail**.
    - **Mail:** a 6-digit code is sent by email and is valid for 5 minutes.
    - **App:** the user enters the current code from an authenticator app (e.g. TOTP, RFC 6238, implemented by us).
 3. **Code check.** The code is accepted only once and only while valid. Failed attempts are counted per account in the database; after 5 failures the account is locked or delayed.
-4. **Session.** After a successful login, the shell server issues a new session ID in an `HttpOnly`, `Secure`, `SameSite` cookie.
+4. **Session.** The login state is kept on the server in the Streamlit session (`st.session_state`) and is set only after both factors have been checked. Logging out clears it.
 
 ```mermaid
 flowchart LR
@@ -40,28 +40,39 @@ flowchart LR
 - Cryptographically secure OTPs that expire
 - Second factor delivered out of band (email or app)
 - Multi-step session handling with `st.session_state`
-- Self-contained, with no database and no external identity provider
+- Self-contained, with a local SQLite database and no external identity provider
 
 ## Tech stack
 
 - Python
-- Streamlit
-- Email or app gateway for OTP delivery
+- Streamlit (web page and application logic)
+- SQLite (user accounts)
+- Docker with Docker Compose (optional)
+- Mailpit as a local mail server for the email codes (planned)
 
 ## Getting started
-WORK IN PROGRESS
 
-Might require Docker with Docker Compose, if we use Docker.
+The current prototype offers password login, registration of new users and the choice of the second factor. The second factor itself is not checked yet.
+
+**With Docker** (requires Docker with Docker Compose):
 
 ```bash
 git clone https://github.com/Habibaeldesouky02/Secure-Multi-Factor-Authentication-MFA-System.git
 cd Secure-Multi-Factor-Authentication-MFA-System
-might cp .env.example .env
-might docker compose up
+cp .env.example .env    # optional: change the admin login and the secret key
+docker compose up --build
 ```
 
-- Application: http://localhost:8000
-- Mailpit (received emails): http://localhost:8025
+**Without Docker** (requires Python 3.12, as in the Docker image):
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py --server.port 8000
+```
+
+- Application: http://localhost:8000 (use `localhost`, not `0.0.0.0`)
+- Admin login for local development: `admin@mfa.local` / `admin`
+- Mailpit (received emails, planned): http://localhost:8025
 
 ### Configuration
 Credentials for the email/OTP App gateway, such as an SMTP login or an app, belong in `.streamlit/secrets.toml` and never in the source code. Add this file to `.gitignore` so it is never pushed to GitHub.

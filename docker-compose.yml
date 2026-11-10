@@ -1,0 +1,11 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DB_PATH: /app/data/mfa.db
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@mfa.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+    volumes:
+      - ./data:/app/data

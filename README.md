@@ -48,11 +48,11 @@ flowchart LR
 - Streamlit (web page and application logic)
 - SQLite (user accounts)
 - Docker with Docker Compose (optional)
-- Mailpit as a local mail server for the email codes (planned)
+- Mailpit as a local mail server for the email codes
 
 ## Getting started
 
-The current prototype offers password login, registration of new users and the choice of the second factor. The second factor itself is not checked yet.
+The current prototype offers password login, registration of new users and the second factor by mail: a 6-digit code is sent by email, is valid for 5 minutes and can be used only once. The second factor by app is not implemented yet.
 
 **With Docker** (requires Docker with Docker Compose):
 
@@ -63,7 +63,7 @@ cp .env.example .env    # optional: change the admin login and the secret key
 docker compose up --build
 ```
 
-**Without Docker** (requires Python 3.12, as in the Docker image):
+**Without Docker** (requires Python 3.12, as in the Docker image, and [Mailpit](https://mailpit.axllent.org/) running locally on its default ports):
 
 ```bash
 pip install -r requirements.txt
@@ -72,7 +72,7 @@ streamlit run app.py --server.port 8000
 
 - Application: http://localhost:8000 (use `localhost`, not `0.0.0.0`)
 - Admin login for local development: `admin@mfa.local` / `admin`
-- Mailpit (received emails, planned): http://localhost:8025
+- Mailpit (received emails, including the login codes): http://localhost:8025
 
 ### Configuration
 Credentials for the email/OTP App gateway, such as an SMTP login or an app, belong in `.streamlit/secrets.toml` and never in the source code. Add this file to `.gitignore` so it is never pushed to GitHub.

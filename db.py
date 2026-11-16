@@ -91,6 +91,14 @@ def init_db(admin_email: str, admin_password: str) -> None:
                     (email_hmac(email), _encrypt(email), pw_hash, is_admin, created),
                 )
             con.execute("DROP TABLE users_old")
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS logins (
+                   id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                   email_hmac TEXT NOT NULL REFERENCES users(email_hmac),
+                   method     TEXT NOT NULL,
+                   logged_in  TEXT NOT NULL
+               )"""
+        )
     if not user_exists(admin_email):
         create_user(admin_email, admin_password, is_admin=True)
 
@@ -137,3 +145,25 @@ def list_users() -> list[tuple]:
             "SELECT email_enc, is_admin, created_at FROM users ORDER BY created_at"
         ).fetchall()
     return [(_decrypt(enc), is_admin, created) for enc, is_admin, created in rows]
+
+
+def log_login(email: str, method: str) -> None:
+    """Record a successful login (password and second factor)."""
+    with _connect() as con:
+        con.execute(
+            "INSERT INTO logins (email_hmac, method, logged_in) VALUES (?, ?, ?)",
+            (email_hmac(email), method, datetime.now(timezone.utc).isoformat(timespec="seconds")),
+        )
+
+
+def list_logins(email: str | None = None) -> list[tuple]:
+    """Newest first. All logins if email is None, otherwise only that account's."""
+    sql = ("SELECT u.email_enc, l.method, l.logged_in FROM logins l "
+           "JOIN users u ON u.email_hmac = l.email_hmac")
+    args: tuple = ()
+    if email is not None:
+        sql += " WHERE l.email_hmac = ?"
+        args = (email_hmac(email),)
+    with _connect() as con:
+        rows = con.execute(sql + " ORDER BY l.id DESC", args).fetchall()
+    return [(_decrypt(enc), method, ts) for enc, method, ts in rows]

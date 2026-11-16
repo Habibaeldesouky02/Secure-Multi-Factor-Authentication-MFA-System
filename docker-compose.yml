@@ -8,5 +8,14 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@mfa.local}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
       APP_SECRET_KEY: ${APP_SECRET_KEY:-}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
     volumes:
       - ./data:/app/data
+    depends_on:
+      - mailpit
+
+  mailpit:
+    image: axllent/mailpit:v1.21.8
+    ports:
+      - "8025:8025"   # web UI: received emails

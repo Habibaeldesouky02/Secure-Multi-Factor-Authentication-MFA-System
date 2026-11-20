@@ -27,3 +27,9 @@ Thumbs.db
 
 # Local data (SQLite database)
 data/
+
+# Knowledge graph (local tool output)
+graphify-out/
+
+# Local test accounts with passwords
+test_accounts.md

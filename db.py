@@ -63,6 +63,10 @@ def _encrypt(email: str) -> str:
     return _FERNET.encrypt(normalize(email).encode()).decode()
 
 
+def _encrypt_raw(text: str) -> str:
+    return _FERNET.encrypt(text.encode()).decode()
+
+
 def _decrypt(token: str) -> str:
     return _FERNET.decrypt(token.encode()).decode()
 
@@ -87,10 +91,15 @@ def init_db(admin_email: str, admin_password: str) -> None:
                 "SELECT email, password_hash, is_admin, created_at FROM users_old"
             ).fetchall():
                 con.execute(
-                    "INSERT OR IGNORE INTO users VALUES (?, ?, ?, ?, ?)",
+                    "INSERT OR IGNORE INTO users (email_hmac, email_enc, password_hash, is_admin, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
                     (email_hmac(email), _encrypt(email), pw_hash, is_admin, created),
                 )
             con.execute("DROP TABLE users_old")
+        cols = [r[1] for r in con.execute("PRAGMA table_info(users)")]
+        if "totp_secret_enc" not in cols:  # added with the authenticator app
+            con.execute("ALTER TABLE users ADD COLUMN totp_secret_enc TEXT")
+            con.execute("ALTER TABLE users ADD COLUMN totp_last_step INTEGER")
         con.execute(
             """CREATE TABLE IF NOT EXISTS logins (
                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -114,7 +123,8 @@ def create_user(email: str, password: str, is_admin: bool = False) -> bool:
     try:
         with _connect() as con:
             con.execute(
-                "INSERT INTO users VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO users (email_hmac, email_enc, password_hash, is_admin, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (email_hmac(email), _encrypt(email), _ph.hash(password), int(is_admin),
                  datetime.now(timezone.utc).isoformat(timespec="seconds")),
             )
@@ -167,3 +177,35 @@ def list_logins(email: str | None = None) -> list[tuple]:
     with _connect() as con:
         rows = con.execute(sql + " ORDER BY l.id DESC", args).fetchall()
     return [(_decrypt(enc), method, ts) for enc, method, ts in rows]
+
+
+def get_totp(email: str) -> tuple[str | None, int | None]:
+    """Return (secret, last used time step); secret is None if no app is set up."""
+    with _connect() as con:
+        row = con.execute(
+            "SELECT totp_secret_enc, totp_last_step FROM users WHERE email_hmac = ?",
+            (email_hmac(email),),
+        ).fetchone()
+    if not row or not row[0]:
+        return None, None
+    return _decrypt(row[0]), row[1]
+
+
+def enable_totp(email: str, secret: str, step: int) -> None:
+    """Store the (encrypted) TOTP secret after the user confirmed a first code."""
+    with _connect() as con:
+        con.execute(
+            "UPDATE users SET totp_secret_enc = ?, totp_last_step = ? WHERE email_hmac = ?",
+            (_encrypt_raw(secret), step, email_hmac(email)),
+        )
+
+
+def use_totp_step(email: str, step: int) -> bool:
+    """Mark a time step as used. False if it (or a later one) was already used."""
+    with _connect() as con:
+        cur = con.execute(
+            "UPDATE users SET totp_last_step = ? WHERE email_hmac = ? "
+            "AND (totp_last_step IS NULL OR totp_last_step < ?)",
+            (step, email_hmac(email), step),
+        )
+    return cur.rowcount == 1

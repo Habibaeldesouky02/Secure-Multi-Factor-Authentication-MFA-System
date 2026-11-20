@@ -52,7 +52,7 @@ flowchart LR
 
 ## Getting started
 
-The current prototype offers password login, registration of new users and the second factor by mail: a 6-digit code is sent by email, is valid for 5 minutes and can be used only once. The second factor by app is not implemented yet.
+The current prototype offers password login, registration of new users and the second factor by mail: a 6-digit code is sent by email, is valid for 5 minutes and can be used only once. The second factor by app (TOTP, e.g. with Ente Auth) is set up after a first login with mail: scan the QR code on the logged-in page and confirm one code.
 
 **With Docker** (requires Docker with Docker Compose):
 

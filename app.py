@@ -1,6 +1,6 @@
-"""Prototype: password login, second factor by mail (email OTP), registration.
+"""Prototype: password login, second factor by mail (email OTP) or by app (TOTP), registration.
 
-The second factor by app (TOTP) is not implemented yet.
+The authenticator app is set up after a successful login, never during one.
 """
 import html
 import os
@@ -9,6 +9,7 @@ import streamlit as st
 
 import db
 import mail_otp
+import totp
 
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@mfa.local")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin")
@@ -156,10 +157,12 @@ def _setup() -> bool:
 
 _setup()
 state = st.session_state
-state.setdefault("step", "password")  # password -> mfa_choice -> mail_code -> logged_in
+state.setdefault("step", "password")  # password -> mfa_choice -> mail_code | totp_code -> logged_in
 state.setdefault("user", None)
 state.setdefault("mfa_method", None)
 state.setdefault("mail_pending", None)  # hash + expiry of the sent code
+state.setdefault("totp_pending", None)  # secret shown during setup, not yet confirmed
+state.setdefault("flash", None)         # one-time success message
 
 
 def logout() -> None:
@@ -193,7 +196,7 @@ def page_password() -> None:
     c1.markdown(_card("blue", "Factor A &middot; available", "Code by email",
                       "A random 6-digit code goes to your inbox. It expires after 5 minutes "
                       "and works only once."), unsafe_allow_html=True)
-    c2.markdown(_card("green", "Factor B &middot; in development", "Authenticator app",
+    c2.markdown(_card("green", "Factor B &middot; available", "Authenticator app",
                       "A time-based code (TOTP, RFC 6238) from an app on your phone, "
                       "implemented by us following the standard."), unsafe_allow_html=True)
     c3.markdown(_card("lilac", "Attack lab", "How easy is a bypass?",
@@ -264,17 +267,25 @@ def page_mfa_choice() -> None:
 def _mfa_choice_form() -> None:
     _page_title("Choose your second factor", "Your password is correct. Now confirm that it is really you.")
     _html(f'<p class="account">Account: <b>{html.escape(state.user["email"])}</b></p>')
+    has_app = db.get_totp(state.user["email"])[0] is not None
     method = st.radio(
         "Method",
         ["App", "Mail"],
-        index=1,
-        captions=["Not available yet: authenticator app (TOTP) is still in development",
+        index=0 if has_app else 1,
+        captions=["Code from your authenticator app, e.g. Ente Auth" if has_app
+                  else "Not set up yet: log in with Mail once, then set up the app",
                   "6-digit code sent to your email, valid for 5 minutes"],
     )
     col1, col2 = st.columns(2)
     if col1.button("Continue", type="primary"):
         if method == "App":
-            st.warning("The authenticator app is not implemented yet. Please choose Mail.")
+            if has_app:
+                state.mfa_method = method
+                state.step = "totp_code"
+                st.rerun()
+            else:
+                st.warning("No authenticator app is set up for this account yet. "
+                           "Log in with Mail, then choose 'Set up authenticator app'.")
         elif send_mail_code():
             state.mfa_method = method
             state.step = "mail_code"
@@ -326,6 +337,71 @@ def _mail_code_form() -> None:
         st.rerun()
 
 
+def page_totp_code() -> None:
+    _topbar(1)
+    main, side = st.columns([3, 2], gap="large")
+    with side:
+        _html(_card("green", "Where is my code?", "Open your authenticator app",
+                    "Look for the entry <b>MFA Service</b>. The code changes every 30 seconds; "
+                    "each code works only once."))
+    with main:
+        _page_title("Enter the code from your app",
+                    f"Account: <b>{html.escape(state.user['email'])}</b>")
+        with st.form("totp_code", clear_on_submit=True):
+            entered = st.text_input("Code", max_chars=totp.DIGITS)
+            submitted = st.form_submit_button("Verify", type="primary")
+        if submitted:
+            secret, last_step = db.get_totp(state.user["email"])
+            step = totp.matching_step(secret, entered, last_step) if secret else None
+            if step is not None and db.use_totp_step(state.user["email"], step):
+                db.log_login(state.user["email"], state.mfa_method)
+                state.step = "logged_in"
+                st.rerun()
+            else:
+                st.error("The code is wrong or has already been used. Wait for the next code.")
+        if st.button("Cancel"):
+            logout()
+            st.rerun()
+
+
+def page_totp_setup() -> None:
+    """Reachable only from the logged-in page, i.e. after both factors succeeded."""
+    _topbar(2)
+    secret = state.totp_pending
+    email = state.user["email"]
+    main, side = st.columns([3, 2], gap="large")
+    with side:
+        _html(_card("green", "Which app?", "Ente Auth or any TOTP app",
+                    "Free and open source: Ente Auth or 2FAS (Android and iOS). "
+                    "Google and Microsoft Authenticator work too."))
+    with main:
+        _page_title("Set up your authenticator app",
+                    "1. Open the app and tap <b>+</b>, then <b>Scan a QR code</b>.<br>"
+                    "2. Scan the code below.<br>"
+                    "3. Enter the 6-digit code the app shows to confirm.")
+        st.image(totp.qr_png(totp.provisioning_uri(secret, email)), width=240)
+        with st.expander("Cannot scan? Enter the key by hand"):
+            st.code(" ".join(secret[i:i + 4] for i in range(0, len(secret), 4)), language=None)
+            st.caption("Type: time-based (TOTP), SHA-1, 6 digits, 30 seconds")
+        with st.form("totp_setup", clear_on_submit=True):
+            entered = st.text_input("Code from the app", max_chars=totp.DIGITS)
+            submitted = st.form_submit_button("Confirm and activate", type="primary")
+        if submitted:
+            step = totp.matching_step(secret, entered, None)
+            if step is not None:
+                db.enable_totp(email, secret, step)
+                state.totp_pending = None
+                state.flash = "Authenticator app activated. Next time you can log in with App."
+                state.step = "logged_in"
+                st.rerun()
+            else:
+                st.error("The code does not match. Check that the phone's time is set automatically.")
+        if st.button("Cancel"):
+            state.totp_pending = None
+            state.step = "logged_in"
+            st.rerun()
+
+
 def page_logged_in() -> None:
     _topbar(2)
     _page_title("You are logged in", f"Welcome, <b>{html.escape(state.user['email'])}</b>. "
@@ -340,6 +416,16 @@ def page_logged_in() -> None:
                 f'<div class="v">{"Admin" if state.user["is_admin"] else "User"}</div></div>',
                 unsafe_allow_html=True)
     _html('<div style="height:1.5rem"></div>')
+    if state.flash:
+        st.success(state.flash)
+        state.flash = None
+    st.subheader("Authenticator app")
+    if db.get_totp(state.user["email"])[0]:
+        st.write("Active. You can choose **App** as second factor when you log in.")
+    elif st.button("Set up authenticator app", type="primary"):
+        state.totp_pending = totp.new_secret()
+        state.step = "totp_setup"
+        st.rerun()
     if state.user["is_admin"]:
         st.subheader("Admin: all users")
         st.table([
@@ -365,6 +451,8 @@ PAGES = {
     "password": page_password,
     "mfa_choice": page_mfa_choice,
     "mail_code": page_mail_code,
+    "totp_code": page_totp_code,
+    "totp_setup": page_totp_setup,
     "logged_in": page_logged_in,
 }
 PAGES[state.step]()

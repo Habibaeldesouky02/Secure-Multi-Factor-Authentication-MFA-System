@@ -1,0 +1,249 @@
+% hftbeamer.sty -- Beamer-Theme im Stil der HFT Stuttgart (inoffiziell).
+% Farben: HFT-Rot #E62832 (aus dem Logo auf hft-stuttgart.com), Schwarz, Weiß.
+% Das Logo nur einbinden, wenn die Nutzung erlaubt ist.
+%
+% Verwendung in main.tex:
+%   \documentclass[aspectratio=169,11pt,t]{beamer}   % t = Inhalt oben ausrichten
+%   \usepackage[sectionpages]{hftbeamer}            % sectionpages = Trennfolie je Abschnitt
+%   \hftsetlogo{hft-logo.pdf}                       % optional
+%   \hftsetfooter{Kurztitel}                        % Kurztitel in der Fußzeile
+%   \hftsetcourse{Kursname}                         % Kurs auf Titelfolie und Fußzeile
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{hftbeamer}[2026/11/21 Beamer theme in HFT style (unofficial)]
+
+\RequirePackage{xcolor}
+\RequirePackage{etoolbox}
+\RequirePackage{tikz}
+
+% ---------------------------------------------------------------------------
+% Paketoptionen
+% ---------------------------------------------------------------------------
+\newif\ifhft@sectionpages
+\DeclareOption{sectionpages}{\hft@sectionpagestrue}
+\ProcessOptions\relax
+
+% ---------------------------------------------------------------------------
+% FARBEN: HFT-Rot, Schwarz, Weiß; Grau als Schwarz-Ton für Nebeninformationen
+% ---------------------------------------------------------------------------
+\definecolor{hftPrimary}{HTML}{E62832}      % Hausrot: Frame-Titel, Titel
+\definecolor{hftAccent}{HTML}{E62832}       % Hausrot: Aufzählungen, Akzentlinien
+\definecolor{hftText}{HTML}{000000}         % Schwarz: Fließtext
+\definecolor{hftMuted}{HTML}{6E6E6E}        % Grau: Datum, Fußzeile, Untertitel
+\definecolor{hftLight}{HTML}{F4F4F4}        % helles Grau: Hintergrund von Blöcken
+
+% ---------------------------------------------------------------------------
+% Befehle für den Nutzer
+% ---------------------------------------------------------------------------
+\newcommand{\hftlogofile}{}
+\newcommand{\hftfootertext}{}
+\newcommand{\hftsetlogo}[1]{\renewcommand{\hftlogofile}{#1}}
+\newcommand{\hftsetfooter}[1]{\renewcommand{\hftfootertext}{#1}}
+\newcommand{\hftinstitution}{Hochschule für Technik Stuttgart}
+\newcommand{\hftsetinstitution}[1]{\renewcommand{\hftinstitution}{#1}}
+\newcommand{\hftcourse}{Kurs (Platzhalter)}
+\newcommand{\hftsetcourse}[1]{\renewcommand{\hftcourse}{#1}}
+
+% ---------------------------------------------------------------------------
+% Ränder: Text, Frame-Titel und Fußzeile beginnen an derselben Kante
+% ---------------------------------------------------------------------------
+\newlength{\hft@margin}
+\setlength{\hft@margin}{0.8cm}
+\setbeamersize{text margin left=\hft@margin,text margin right=\hft@margin}
+
+% ---------------------------------------------------------------------------
+% Farben der Elemente
+% ---------------------------------------------------------------------------
+\setbeamercolor{normal text}{fg=hftText,bg=white}
+\setbeamercolor{structure}{fg=hftPrimary}
+\setbeamercolor{alerted text}{fg=hftAccent}
+\setbeamercolor{example text}{fg=hftAccent}
+\setbeamercolor{title}{fg=hftPrimary,bg=white}
+\setbeamercolor{subtitle}{fg=hftMuted,bg=white}
+\setbeamercolor{author}{fg=hftText,bg=white}
+\setbeamercolor{institute}{fg=hftText,bg=white}
+\setbeamercolor{date}{fg=hftMuted,bg=white}
+\setbeamercolor{frametitle}{fg=white,bg=hftPrimary}
+\setbeamercolor{framesubtitle}{fg=hftText,bg=white}
+\setbeamercolor{section in toc}{fg=hftText}
+\setbeamercolor{subsection in toc}{fg=hftAccent}
+\setbeamercolor{block title}{fg=white,bg=hftPrimary}
+\setbeamercolor{block body}{fg=hftText,bg=hftLight}
+\setbeamercolor{block title alerted}{fg=white,bg=hftAccent}
+\setbeamercolor{block body alerted}{fg=hftText,bg=hftLight}
+\setbeamercolor{block title example}{fg=white,bg=hftAccent}
+\setbeamercolor{block body example}{fg=hftText,bg=hftLight}
+\setbeamercolor{footline}{fg=hftMuted}
+\setbeamercolor{section name}{fg=hftPrimary}
+\setbeamercolor{section number}{fg=hftMuted}
+\setbeamercolor{caption name}{fg=hftText}
+% Literaturverzeichnis: schwarz und gut lesbar, Nummer [1] in Schwarz
+\setbeamercolor{bibliography item}{fg=hftText}
+\setbeamercolor{bibliography entry author}{fg=hftText}
+\setbeamercolor{bibliography entry title}{fg=hftText}
+\setbeamercolor{bibliography entry location}{fg=hftText}
+\setbeamercolor{bibliography entry note}{fg=hftMuted}
+
+% ---------------------------------------------------------------------------
+% Schriften
+% ---------------------------------------------------------------------------
+\setbeamerfont{title}{series=\bfseries,size=\LARGE}
+\setbeamerfont{subtitle}{size=\large}
+\setbeamerfont{author}{size=\normalsize}
+\setbeamerfont{institute}{size=\normalsize}
+\setbeamerfont{date}{size=\small}
+\setbeamerfont{frametitle}{series=\bfseries,size=\large}
+\setbeamerfont{framesubtitle}{size=\normalsize,series=\mdseries}
+\setbeamerfont{block title}{series=\bfseries}
+\setbeamerfont{footline}{size=\fontsize{6.5pt}{8pt}}
+\setbeamerfont{section name}{series=\bfseries,size=\LARGE}
+\setbeamerfont{section number}{size=\large}
+
+% ---------------------------------------------------------------------------
+% Kleinteile
+% ---------------------------------------------------------------------------
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize item}{\color{hftAccent}\rule[0.35ex]{0.7ex}{0.7ex}}
+\setbeamertemplate{itemize subitem}{\color{hftAccent}\rule[0.35ex]{0.55ex}{0.55ex}}
+\setbeamertemplate{itemize subsubitem}{\color{hftMuted}\rule[0.35ex]{0.5ex}{0.5ex}}
+\setbeamertemplate{enumerate items}{\color{hftPrimary}\insertenumlabel.}
+\setbeamertemplate{blocks}[rounded][shadow=false]
+\setbeamertemplate{caption}[numbered]
+\setbeamertemplate{bibliography item}[text]          % [1] statt Symbol
+\setbeamertemplate{frametitle continuation}{}        % kein "I", "II" bei Folienumbrüchen
+
+% Agenda (\tableofcontents): "1." usw. in Schwarz, eingerückt; Unterpunkte rot
+\setbeamerfont{section in toc}{size=\fontsize{14pt}{18pt},series=\bfseries}  % Abschnitte: 14 pt
+\setbeamerfont{subsection in toc}{size=\fontsize{13pt}{16pt}}                % Unterpunkte: 13 pt
+% Agenda in eine Box mit natürlicher Höhe setzen: Beamer verteilt die Punkte
+% sonst über die ganze Folie. Der Abstand kommt dann nur aus \vskip unten.
+\newcommand{\hfttocsep}{8pt}    % Abstand zwischen den Agenda-Punkten
+\newcommand{\hfttocindent}{1cm} % zusätzliche Einrückung der Agenda (ca. 7 Leerzeichen)
+\let\hft@tableofcontents\tableofcontents
+\renewcommand{\tableofcontents}[1][]{%
+  \hspace*{\hfttocindent}%
+  \begin{minipage}[t]{\dimexpr\textwidth-\hfttocindent\relax}\hft@tableofcontents[#1]\end{minipage}%
+}
+\setbeamertemplate{section in toc}{%
+  \vspace{\hfttocsep}%
+  \leavevmode\hspace*{1.2em}%
+  \usebeamercolor[fg]{section in toc}\usebeamerfont{section in toc}%
+  \makebox[1.6em][l]{\inserttocsectionnumber.}\inserttocsection\par%
+}
+\setbeamertemplate{subsection in toc}{%
+  \vskip0.2em%
+  \leavevmode\hspace*{2.8em}%
+  \usebeamercolor[fg]{subsection in toc}\usebeamerfont{subsection in toc}%
+  \makebox[2.2em][l]{\inserttocsectionnumber.\inserttocsubsectionnumber}\inserttocsubsection\par%
+}
+
+% ---------------------------------------------------------------------------
+% Frame-Titel: rotes Band oben, Untertitel bündig mit dem Text
+% ---------------------------------------------------------------------------
+\setbeamertemplate{frametitle}{%
+  \nointerlineskip%
+  \begin{beamercolorbox}[wd=\paperwidth,ht=3.4ex,dp=1.6ex,leftskip=\hft@margin,rightskip=\hft@margin]{frametitle}%
+    \usebeamerfont{frametitle}\insertframetitle\par%
+  \end{beamercolorbox}%
+  \ifx\insertframesubtitle\@empty\else%
+    \vskip0.3em%
+    \begin{beamercolorbox}[wd=\paperwidth,ht=2.4ex,dp=0.8ex,leftskip=\hft@margin,rightskip=\hft@margin]{framesubtitle}%
+      \usebeamerfont{framesubtitle}\insertframesubtitle\par%
+    \end{beamercolorbox}%
+  \fi%
+  \vskip0.8em%
+}
+
+% ---------------------------------------------------------------------------
+% Fußzeile: links Kurztitel, Autor, Datum; rechts Hochschule, Kurs, Foliennummer
+% ---------------------------------------------------------------------------
+\setbeamertemplate{footline}{%
+  \leavevmode%
+  \raisebox{8pt}{\hbox{%
+    \begin{beamercolorbox}[wd=0.5\paperwidth,ht=2.6ex,dp=1.2ex,leftskip=\hft@margin]{footline}%
+      \usebeamerfont{footline}%
+      \ifx\hftfootertext\@empty\insertshorttitle\else\hftfootertext\fi%
+      \ \textbullet\ \insertshortauthor\ \textbullet\ \insertdate%
+    \end{beamercolorbox}%
+    \begin{beamercolorbox}[wd=0.5\paperwidth,ht=2.6ex,dp=1.2ex,rightskip=\hft@margin]{footline}%
+      \hfill\usebeamerfont{footline}%
+      \hftinstitution\ \textbullet\ \hftcourse\ \textbullet\ \insertframenumber{} / \inserttotalframenumber%
+    \end{beamercolorbox}%
+  }}%
+  \vskip0pt%
+  \begin{beamercolorbox}[wd=\paperwidth,ht=0.4ex,dp=0ex]{}%
+    {\color{hftAccent}\rule{\paperwidth}{0.4ex}}%
+  \end{beamercolorbox}%
+}
+
+% ---------------------------------------------------------------------------
+% Titelseite
+% ---------------------------------------------------------------------------
+% Aufbau: Titel und Untertitel zentriert über der roten Linie,
+% Hochschule und Kurs zentriert darunter, Name und Datum rechts unten.
+% Die Linie sitzt bei 40 % der Folienhöhe (von oben), änderbar über \hftrulepos.
+\newcommand{\hftrulepos}{0.4}
+\setbeamertemplate{title page}{%
+  \begin{tikzpicture}[remember picture,overlay]
+    \coordinate (hftrule) at ([yshift=-\hftrulepos\paperheight]current page.north);
+    % rote Linie von Rand zu Rand
+    \draw[hftAccent, line width=0.6ex]
+      ([xshift=\hft@margin,yshift=-\hftrulepos\paperheight]current page.north west) --
+      ([xshift=-\hft@margin,yshift=-\hftrulepos\paperheight]current page.north east);
+    % Titel und Untertitel über der Linie
+    \node[anchor=south, align=center, text width=0.85\paperwidth, inner sep=0pt]
+      at ([yshift=0.5cm]hftrule) {%
+        {\usebeamerfont{title}\usebeamercolor[fg]{title}\inserttitle\par}%
+        \ifx\insertsubtitle\@empty\else%
+          \vskip0.4em%
+          {\usebeamerfont{subtitle}\usebeamercolor[fg]{subtitle}\insertsubtitle\par}%
+        \fi%
+      };
+    % Hochschule und Kurs unter der Linie
+    \node[anchor=north, align=center, text width=0.85\paperwidth, inner sep=0pt]
+      at ([yshift=-0.5cm]hftrule) {%
+        {\usebeamerfont{institute}\usebeamercolor[fg]{institute}\hftinstitution\par}%
+        \vskip0.2em%
+        {\usebeamerfont{date}\usebeamercolor[fg]{date}\hftcourse\par}%
+      };
+    % Name links unten, Datum rechts unten (auf gleicher Höhe)
+    \node[anchor=base west, inner sep=0pt]
+      at ([xshift=\hft@margin,yshift=0.8cm]current page.south west)
+      {\usebeamerfont{author}\usebeamercolor[fg]{author}\insertauthor};
+    \node[anchor=base east, inner sep=0pt]
+      at ([xshift=-\hft@margin,yshift=0.8cm]current page.south east)
+      {\usebeamerfont{date}\usebeamercolor[fg]{date}\insertdate};
+    % Logo rechts oben (nur wenn gesetzt)
+    \ifx\hftlogofile\@empty\else%
+      \node[anchor=north east, inner sep=0pt]
+        at ([xshift=-\hft@margin,yshift=-0.6cm]current page.north east)
+        {\includegraphics[height=1.2cm]{\hftlogofile}};
+    \fi
+  \end{tikzpicture}%
+}
+
+% ---------------------------------------------------------------------------
+% Trennfolie für Abschnitte
+% ---------------------------------------------------------------------------
+% Die rote Linie ist genau so lang wie die Abschnittsüberschrift.
+\newsavebox{\hft@secbox}
+\setbeamertemplate{section page}{%
+  \vspace*{\fill}%
+  {\usebeamerfont{section number}\usebeamercolor[fg]{section number}Abschnitt \insertsectionnumber\par}%
+  \vskip0.4em%
+  \sbox\hft@secbox{\usebeamerfont{section name}\usebeamercolor[fg]{section name}\insertsectionhead}%
+  \noindent\usebox\hft@secbox\par%
+  \vskip0.6em%
+  {\noindent\color{hftAccent}\rule{\wd\hft@secbox}{0.6ex}\par}%
+  \vspace*{\fill}%
+}
+
+\ifhft@sectionpages
+  \AtBeginSection[]{%
+    \begin{frame}[c,plain,noframenumbering]%
+      \sectionpage%
+    \end{frame}%
+  }
+\fi
+
+\endinput

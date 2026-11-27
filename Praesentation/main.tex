@@ -1,0 +1,555 @@
+% main.tex -- Präsentation im HFT-Theme
+% Kompilieren: latexmk -pdf main.tex
+% Titel, Name, Kurs usw. stehen in meta.tex.
+% Sprechernotizen stehen in \note{...}. Anzeigen auf dem zweiten Bildschirm:
+%   \setbeameroption{show notes on second screen=right}
+
+\documentclass[aspectratio=169,11pt,t]{beamer}  % t = Inhalt oben ausrichten
+
+\usepackage[english]{babel}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{amssymb}
+\usepackage{listings}
+\usepackage{appendixnumberbeamer}  % Backup-Folien zählen nicht zur Gesamtzahl
+
+% HFT-Theme; sectionpages = Trennfolie vor jedem Abschnitt
+\usepackage[sectionpages]{hftbeamer}
+
+\usetikzlibrary{positioning,arrows.meta}
+
+% Englische Trennfolie: wie in hftbeamer.sty, nur "Section" statt "Abschnitt"
+\makeatletter
+\setbeamertemplate{section page}{%
+  \vspace*{\fill}%
+  {\usebeamerfont{section number}\usebeamercolor[fg]{section number}Section \insertsectionnumber\par}%
+  \vskip0.4em%
+  \sbox\hft@secbox{\usebeamerfont{section name}\usebeamercolor[fg]{section name}\insertsectionhead}%
+  \noindent\usebox\hft@secbox\par%
+  \vskip0.6em%
+  {\noindent\color{hftAccent}\rule{\wd\hft@secbox}{0.6ex}\par}%
+  \vspace*{\fill}%
+}
+\makeatother
+\renewcommand{\hfttocsep}{4pt}  % Agenda mit 6 Abschnitten und 3 Unterpunkten passt sonst nicht
+
+% Code: nur Schwarz, Grau und HFT-Rot
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{hftAccent}\bfseries,
+  commentstyle=\color{hftMuted},
+  stringstyle=\color{black},
+  showstringspaces=false,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  rulecolor=\color{hftMuted!50},
+  backgroundcolor=\color{hftLight},
+  xleftmargin=4pt, xrightmargin=4pt,
+  aboveskip=4pt, belowskip=4pt
+}
+\newcommand{\yes}{\textcolor{hftAccent}{\checkmark}}
+\newcommand{\no}{\textcolor{hftMuted}{--}}
+
+% --- Gemeinsame Angaben ----------------------------------------------------
+\input{meta}
+\title{\metatitle}
+\subtitle{\metasubtitle}
+\author[Eldesouky, Kübler, Moharram]{\metaauthor}  % kurz für die Fußzeile
+\date{\metadate}
+\hftsetfooter{\metashorttitle}
+\hftsetinstitution{\metainstitution}
+\hftsetcourse{\metacourse}
+
+\begin{document}
+
+% --- Titelfolie -----------------------------------------------------------
+\begin{frame}[plain]
+  \titlepage
+  \note{Welcome. In the next 15 minutes we show what multi-factor authentication is,
+  what we are building, how we make it secure and how it works in code.
+  At the end there is a short live demo.}
+\end{frame}
+
+% --- Agenda ---------------------------------------------------------------
+\begin{frame}{Agenda}
+  \tableofcontents
+\end{frame}
+
+% ===========================================================================
+\section{What is MFA?}
+% ===========================================================================
+
+\begin{frame}{MFA combines factors from different categories}{Definition}
+  \begin{block}{Multi-factor authentication}
+    An authentication that requires \textbf{more than one distinct factor}
+    for a successful login~\cite{nist80063b}.
+  \end{block}
+  \vspace{0.6em}
+  \begin{columns}[T]
+    \begin{column}{0.31\textwidth}
+      \textbf{Knowledge}\\[2pt]
+      \small something you know\\
+      \textcolor{hftMuted}{password, PIN}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \textbf{Possession}\\[2pt]
+      \small something you have\\
+      \textcolor{hftMuted}{phone, inbox, security key}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \textbf{Inherence}\\[2pt]
+      \small something you are\\
+      \textcolor{hftMuted}{fingerprint, face}
+    \end{column}
+  \end{columns}
+  \vspace{0.8em}
+  \begin{alertblock}{Two passwords are not MFA}
+    Both are \emph{knowledge}: one phishing page steals both.
+  \end{alertblock}
+  \note{MFA is like a front door with two different locks: one needs a key you know,
+  the other a key you carry. Two passwords are two locks of the same kind.
+  Our project uses knowledge (the password) plus possession (the inbox or the phone).
+  But why do we need the second lock at all?}
+\end{frame}
+
+\begin{frame}{A stolen password alone is no longer enough}{Why a second factor}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \begin{itemize}
+        \item \textbf{Passwords leak}: breaches, reuse, phishing
+        \item \textbf{Second factor}: attacker also needs inbox or phone
+        \item \textbf{Our two factors}: code by email, code from an app
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \centering
+      \begin{tikzpicture}[node distance=5mm and 6mm,
+          box/.style={draw=black, rounded corners=2pt, minimum width=2.6cm,
+                      minimum height=7mm, font=\small, align=center},
+          arr/.style={-{Stealth}, thick}]
+        \node[box] (pw) {Password};
+        \node[box, below=of pw, draw=hftAccent, very thick] (f2) {Second factor};
+        \node[box, below=of f2] (ok) {Logged in};
+        \draw[arr] (pw) -- node[right, font=\scriptsize] {correct} (f2);
+        \draw[arr] (f2) -- node[right, font=\scriptsize] {valid code} (ok);
+        \node[font=\scriptsize, text=hftMuted, right=2mm of f2, align=left]
+             {email OTP\\or TOTP app};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \note{Passwords leak all the time, and many people reuse them. With a second factor,
+  a leaked password alone does not open the account. We compare two common second factors:
+  a one-time code sent by email and a time-based code from an authenticator app.}
+\end{frame}
+
+% ===========================================================================
+\section{The project}
+% ===========================================================================
+\subsection{Idea}
+
+\begin{frame}{We build, attack and compare two second factors}{Project idea}
+  \begin{block}{Research question}
+    How do email OTP and TOTP apps differ in \textbf{security} and \textbf{login effort},
+    and can password reset \textbf{bypass} the second factor?
+  \end{block}
+  \vspace{0.4em}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{In scope}
+      \begin{itemize}
+        \item Own login, both factors by hand
+        \item Attacks only in our own lab
+        \item Measurements by script
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Not in scope}
+      \begin{itemize}
+        \item Passkeys \textcolor{hftMuted}{(other group)}, SMS \textcolor{hftMuted}{(paid)}
+        \item Identity providers like Auth0
+        \item User study, production use
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note{Many apps hand the login to a provider like Auth0 and treat it as a black box.
+  We open the box: we build the whole flow ourselves, attack it in our own lab and compare.
+  Passkeys are covered by another group, SMS would need a paid gateway.
+  Which options did we have for the second factor?}
+\end{frame}
+
+\subsection{Implementation options}
+
+\begin{frame}{Every second factor trades security for effort}{Implementation options}
+  \centering\small
+  \begin{tabular}{lllc}
+    \toprule
+    \textbf{Option} & \textbf{Security} & \textbf{Effort for users} & \textbf{Our project} \\
+    \midrule
+    SMS code              & weak (SIM swap)              & low                  & \no \\
+    \textbf{Email OTP}    & medium (inbox = key)         & low, no setup        & \yes \\
+    \textbf{TOTP app}     & good (offline, on device)    & one-time QR setup    & \yes \\
+    Push notification     & good, but push fatigue       & low, needs own app   & \no \\
+    Passkey / FIDO2       & very good, phishing-resistant & new device flow     & \no \\
+    \bottomrule
+  \end{tabular}
+  \vspace{0.8em}
+  \begin{itemize}
+    \item \textbf{Build or buy}: identity provider vs.\ own implementation \textcolor{hftMuted}{(we build)}
+    \item \textbf{Stack}: Streamlit, SQLite, Mailpit; Docker optional
+  \end{itemize}
+  \note{SMS is weak because of SIM swapping and costs money. Push needs our own mobile app.
+  Passkeys are the strongest, but another group covers them. Email OTP and TOTP are the two
+  options almost every website offers, and both can be built with standard libraries.
+  Note: NIST does not accept email as an out-of-band authenticator, which is one of the
+  things we want to show.}
+\end{frame}
+
+\subsection{Requirements}
+
+\begin{frame}{Must: a complete login with both factors}{Requirements and status}
+  \centering\small
+  \begin{tabular}{llc}
+    \toprule
+    \textbf{ID} & \textbf{Feature} & \textbf{Status} \\
+    \midrule
+    F-01 & Registration with email and password                  & \yes \\
+    F-02 & Login step 1: password checked against Argon2id hash  & \yes \\
+    F-03 & Login step 2: user chooses \emph{app} or \emph{mail} & \yes \\
+    F-04 & Email OTP: 6 digits, valid for 5 minutes               & \yes \\
+    F-05 & TOTP: own RFC 6238 implementation, QR setup            & \yes \\
+    F-06 & Logout clears the session                              & \yes \\
+    F-07 & Log of logins, failed attempts and lockouts            & \textcolor{hftMuted}{partly} \\
+    \midrule
+    \multicolumn{3}{l}{\textbf{Should}} \\
+    F-10 & Forgotten password: single-use reset link by email     & \yes \\
+    F-11 & Lost phone: backup codes                               & \no \\
+    \bottomrule
+  \end{tabular}
+  \note{All must features work except the full log: successful logins are logged,
+  failed attempts and lockouts not yet. Of the should features, password reset works,
+  backup codes are next. A login is only half the story, though: what makes it secure?}
+\end{frame}
+
+% ===========================================================================
+\section{Making MFA secure}
+% ===========================================================================
+
+\begin{frame}{Codes must be short-lived and single-use}{Code rules}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Email OTP}
+      \begin{itemize}
+        \item 6 digits, valid for \alert{5 minutes}
+        \item Works \textbf{once}, then deleted
+        \item New code invalidates the old one
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{TOTP}
+      \begin{itemize}
+        \item New code every \alert{30 seconds}
+        \item $\pm 1$ step tolerance for clock drift
+        \item Last used step stored: no replay
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vspace{0.8em}
+  \begin{block}{Same rules for both}
+    Random numbers only from \texttt{secrets}~\cite{py_secrets},
+    comparison in constant time with \texttt{hmac.compare\_digest}.
+  \end{block}
+  \note{A code is like a ticket for one ride: valid for a short time and torn off after use.
+  For email that means five minutes. For TOTP we store the last used time step,
+  so the same code cannot be used twice, even within its 30 seconds.
+  Constant-time comparison prevents attackers from learning digits through response times.}
+\end{frame}
+
+\begin{frame}{The lockout protects more than a longer code}{5 failed attempts, then 15 minutes}
+  \begin{columns}[T]
+    \begin{column}{0.46\textwidth}
+      \begin{itemize}
+        \item \textbf{5 failures}: password or code
+        \item Counted in the \textbf{database}, not the session
+        \item Counter reset only after \textbf{both} factors
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \centering\small
+      \begin{tabular}{lrr}
+        \toprule
+        \textbf{Code} & \textbf{No lockout} & \textbf{Lockout} \\
+        \midrule
+        6 digits  & $\approx$ 8 min  & $\approx$ 3 years \\
+        8 digits  & $\approx$ 14 h   & $\approx$ 285 years \\
+        \bottomrule
+      \end{tabular}\\[3pt]
+      {\scriptsize\textcolor{hftMuted}{Average time to guess, calculated at 1,000 guesses/s;\\
+      real rate to be measured (attack A-01)}}
+    \end{column}
+  \end{columns}
+  \vspace{0.6em}
+  \begin{alertblock}{Pitfall}
+    A counter in the browser session resets with every new tab.
+  \end{alertblock}
+  \note{Without a lockout, a script guesses a 6-digit code in about eight minutes on average.
+  With five tries per 15 minutes, the same attack takes years. That is why 6 digits are the
+  standard. Two details matter: the counter lives in the database, so a new tab does not
+  reset it. And it is reset only after the full login, otherwise someone who knows the
+  password could reset it again and again.}
+\end{frame}
+
+\begin{frame}{Store nothing an attacker can use}{Storage}
+  \begin{itemize}
+    \item \textbf{Passwords}: Argon2id hash only~\cite{rfc9106,owasp_pwstorage}
+    \item \textbf{Email addresses}: HMAC for lookup, encrypted copy for sending
+    \item \textbf{TOTP secret}: encrypted; \textbf{reset links}: SHA-256 hash only
+    \item \textbf{Credentials}: in \texttt{.env}, never in the repository
+  \end{itemize}
+  \vspace{0.6em}
+  \begin{exampleblock}{Result}
+    A stolen database file shows neither passwords nor email addresses.
+  \end{exampleblock}
+  \note{We assume the database file gets stolen. Argon2id is slow and memory-hard on purpose,
+  which makes guessing expensive. Email addresses are only stored as HMAC plus an encrypted copy.
+  Reset tokens are stored as hashes: whoever reads the database cannot use them.}
+\end{frame}
+
+\begin{frame}{Do not tell the attacker anything}{Uniform answers}
+  \begin{itemize}
+    \item \textbf{Login}: same message, same time for unknown email and wrong password
+    \item \textbf{Registration}: same answer, the difference is only in the mail
+    \item \textbf{Lockout}: also for unknown addresses
+    \item \textbf{Reset}: changes only the password, MFA stays active~\cite{owasp_forgot}
+  \end{itemize}
+  \vspace{0.6em}
+  \begin{alertblock}{Why it matters}
+    If a reset also switches off MFA, the second factor is worthless (attack A-06).
+  \end{alertblock}
+  \note{Every different message is a hint for the attacker. "This email is already registered"
+  tells them who has an account. So registration always answers the same, and only the owner
+  of the inbox reads the difference. For an unknown email we still compute a dummy hash, so the
+  answer takes as long as for a wrong password. And a password reset must never switch off
+  the second factor. So how did we build all this?}
+\end{frame}
+
+% ===========================================================================
+\section{Implementation}
+% ===========================================================================
+
+\begin{frame}{Three components, all local}{Architecture}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering
+      \begin{tikzpicture}[node distance=7mm and 9mm,
+          box/.style={draw=black, rounded corners=2pt, minimum width=2.3cm,
+                      minimum height=8mm, font=\small, align=center},
+          arr/.style={-{Stealth}, thick}]
+        \node[box] (br) {Browser};
+        \node[box, right=of br, draw=hftAccent, very thick] (app) {Streamlit app\\\scriptsize UI + logic};
+        \node[box, below=of app] (db) {SQLite};
+        \node[box, right=of app] (mail) {Mailpit\\\scriptsize SMTP 1025};
+        \node[box, below=of br] (phone) {Authenticator\\app};
+        \draw[arr] (br) -- (app);
+        \draw[arr] (app) -- (db);
+        \draw[arr] (app) -- (mail);
+        \draw[arr, dashed] (phone) -- node[left, font=\scriptsize] {type code} (br);
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.4\textwidth}
+      \begin{itemize}
+        \item \textbf{Streamlit}: pages and login steps
+        \item \textbf{SQLite}: users, counters, tokens
+        \item \textbf{Mailpit}: catches every mail locally
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note{The whole system runs on one laptop. Streamlit renders the pages and holds the
+  login logic. SQLite stores accounts, failed attempts and tokens. Mailpit is a local mail
+  server: no mail ever leaves the machine, and its web interface on port 8025 shows the codes.
+  The authenticator app on the phone never talks to our server; the user types the code.}
+\end{frame}
+
+\begin{frame}{Vetted libraries for crypto, own code for the flow}{Libraries}
+  \centering\small
+  \begin{tabular}{lll}
+    \toprule
+    \textbf{Library} & \textbf{Used for} & \textbf{Key call} \\
+    \midrule
+    \texttt{streamlit}     & Pages, login state         & \texttt{st.session\_state} \\
+    \texttt{argon2-cffi}   & Password hashing           & \texttt{PasswordHasher().hash()} \\
+    \texttt{cryptography}  & Encrypt email, TOTP secret & \texttt{Fernet(key).encrypt()} \\
+    \texttt{qrcode}        & QR code for the app        & \texttt{qrcode.make(uri)} \\
+    \texttt{secrets}       & Codes, tokens, TOTP secret & \texttt{secrets.choice()} \\
+    \texttt{hmac}, \texttt{hashlib} & TOTP, constant-time compare & \texttt{hmac.compare\_digest()} \\
+    \texttt{smtplib}       & Send mail to Mailpit       & \texttt{SMTP(host, 1025)} \\
+    \bottomrule
+  \end{tabular}
+  \vspace{0.6em}
+  \begin{itemize}
+    \item \textbf{Rule}: never write own crypto primitives, only combine them
+  \end{itemize}
+  \note{We build the flow ourselves, but not the crypto. Hashing, encryption and random
+  numbers come from vetted libraries. Only four packages are installed with pip,
+  everything else is in the Python standard library.}
+\end{frame}
+
+\begin{frame}[fragile]{Email OTP: generate, send, check}{mail\_otp.py, shortened}
+\begin{lstlisting}
+def new_code():
+    code = "".join(secrets.choice("0123456789") for _ in range(6))
+    return code, {"hash": sha256(code), "expires": time.time() + 5 * 60}
+
+def check(pending, entered):
+    if not pending or time.time() > pending["expires"]:
+        return "expired"
+    if hmac.compare_digest(pending["hash"], sha256(entered.strip())):
+        return "ok"          # caller deletes the code: single use
+    return "wrong"
+with smtplib.SMTP("localhost", 1025) as smtp:   # Mailpit
+    smtp.send_message(msg)
+\end{lstlisting}
+  \begin{itemize}
+    \item \textbf{Session} keeps only hash and expiry, never the code
+    \item \textbf{Mailpit}: web UI on port 8025, REST API for test scripts~\cite{mailpit}
+  \end{itemize}
+  \note{The code comes from secrets, not from random, because random is predictable.
+  The session only keeps the hash and the expiry time. Mailpit receives the mail on port 1025;
+  for the live demo we could switch to a real mail account by changing only the SMTP settings.}
+\end{frame}
+
+\begin{frame}[fragile]{TOTP: an HMAC over the current time}{RFC 6238, own implementation}
+  \[
+    \text{TOTP} = \text{Truncate}\big(\text{HMAC-SHA1}(K,\ \lfloor t / 30 \rfloor)\big) \bmod 10^6
+    \quad\text{\cite{rfc4226,rfc6238}}
+  \]
+\begin{lstlisting}
+def code_at(key, counter, digits=6):
+    mac = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = mac[-1] & 0x0F                                  # dynamic truncation
+    number = struct.unpack(">I", mac[offset:offset + 4])[0] & 0x7FFFFFFF
+    return str(number % 10 ** digits).zfill(digits)
+\end{lstlisting}
+  \begin{itemize}
+    \item \textbf{Setup}: 160-bit secret $\rightarrow$ \texttt{otpauth://} URI $\rightarrow$ QR code
+    \item \textbf{Tested} with the RFC 6238 test vectors and Ente Auth
+  \end{itemize}
+  \note{Server and phone share a secret and both know the time. Every 30 seconds both compute
+  the same HMAC and cut a 6-digit number out of it. That is the whole trick, in five lines.
+  The QR code only transports the secret into the app. Our unit tests check the official
+  test vectors from the RFC.}
+\end{frame}
+
+\begin{frame}[fragile]{Password hash and login state}{argon2-cffi and st.session\_state}
+\begin{lstlisting}
+ph = PasswordHasher()                 # Argon2id, library defaults
+stored = ph.hash(password)            # registration
+ph.verify(stored, password)           # login, raises on mismatch
+
+state = st.session_state              # lives on the server only
+state.step = "mfa_choice"             # password -> mfa_choice -> code -> logged_in
+\end{lstlisting}
+  \begin{itemize}
+    \item \textbf{Login state} only after both factors~\cite{streamlit_state}
+    \item \textbf{Session state} for steps, \textbf{database} for everything that must survive
+  \end{itemize}
+  \note{The library chooses salt and parameters for us; we only call hash and verify.
+  The login is a small state machine in st.session_state, which lives on the server.
+  Anything that must survive a new tab, like the failed-attempt counter, is in the database.
+  Enough code, let us show it live.}
+\end{frame}
+
+% ===========================================================================
+\section{Live demo}
+% ===========================================================================
+
+\begin{frame}{Live demo}{Both factors in action}
+  \begin{enumerate}
+    \item Register and confirm the email in Mailpit
+    \item Log in with the \textbf{email code}
+    \item Set up \textbf{Ente Auth} via QR code
+    \item Log in with the \textbf{app code}
+    \item 5 wrong codes $\rightarrow$ \alert{lockout}
+    \item Forgot password $\rightarrow$ reset link $\rightarrow$ MFA still required
+  \end{enumerate}
+  \note{About four minutes. Mailpit at localhost:8025 and the app at localhost:8000 are
+  already open. Set LOCKOUT\_ENABLED=true and use a fresh account for step 5.}
+\end{frame}
+
+% ===========================================================================
+\section{Summary}
+% ===========================================================================
+
+\begin{frame}{Summary}{Key messages and next steps}
+  \begin{itemize}
+    \item \textbf{MFA} combines different factor types, not two passwords
+    \item \textbf{Security} comes from lockout, single use and uniform answers
+    \item \textbf{Libraries} for crypto, own code for the flow
+  \end{itemize}
+  \vspace{0.6em}
+  \begin{block}{Next steps}
+    Full event log, backup codes, then attacks A-01 to A-06 and scripted measurements
+  \end{block}
+  \note{Three things to remember. MFA means different kinds of factors. The rules around the
+  code matter more than the code itself. And we use vetted libraries for crypto but build the
+  flow ourselves. Next, we finish logging and backup codes and start the attacks.}
+\end{frame}
+
+% --- Dankesfolie ------------------------------------------------------------
+\begin{frame}[c]{Thank you}
+  \begin{center}
+    % rote Linie genau so lang wie die Überschrift
+    \sbox0{\usebeamercolor[fg]{title}\LARGE\bfseries Thank you for your attention!}%
+    \usebox0\par
+    \vspace{0.6em}
+    {\color{hftAccent}\rule{\wd0}{0.6ex}\par}
+    \vspace{0.8em}
+    {\large Any questions?\par}
+  \end{center}
+\end{frame}
+
+% --- Quellen (IEEE) -------------------------------------------------------
+\nocite{owasp_mfa,owasp_auth}
+\begin{frame}[allowframebreaks]{References}
+  \footnotesize
+  \bibliographystyle{IEEEtran}
+  \bibliography{refs}
+\end{frame}
+
+% --- Backup-Folien: nach \appendix, zählen nicht zur Gesamtzahl -------------
+\appendix
+\begin{frame}{Backup: Attacks we will run}{Only against our own system}
+  \centering\small
+  \begin{tabular}{lll}
+    \toprule
+    \textbf{ID} & \textbf{Attack} & \textbf{Metric} \\
+    \midrule
+    A-01 & Brute-forcing the code              & Success rate with/without lockout \\
+    A-02 & Reusing a code (replay)             & Accepted yes/no \\
+    A-03 & Real-time relay phishing            & Success yes/no \\
+    A-04 & Username enumeration                & Measurable difference yes/no \\
+    A-05 & Taking over email or TOTP seed      & Qualitative \\
+    A-06 & Bypassing MFA via reset or recovery & Possible yes/no \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+\begin{frame}{Backup: Why TOTP guesses hit three times as often}{Tolerance window}
+  \begin{itemize}
+    \item \textbf{$\pm 1$ step}: up to 3 codes valid at the same time
+    \item \textbf{Single guess}: 3 in $10^6$ instead of 1 in $10^6$
+    \item \textbf{But}: a TOTP code lives 30--90\,s, an email code 5 minutes
+  \end{itemize}
+  \vspace{0.6em}
+  \begin{alertblock}{Email as second factor}
+    NIST does not accept email for out-of-band authentication~\cite{nist80063b}:
+    whoever owns the inbox gets both reset link and login code.
+  \end{alertblock}
+\end{frame}
+
+\end{document}

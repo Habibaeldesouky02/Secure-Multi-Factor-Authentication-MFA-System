@@ -3,10 +3,12 @@
 The authenticator app is set up after a successful login, never during one.
 """
 import html
+import math
 import os
 
 import streamlit as st
 
+import account_mail
 import db
 import mail_otp
 import totp
@@ -157,16 +159,75 @@ def _setup() -> bool:
 
 _setup()
 state = st.session_state
+
+# Links from the account mails: ?reset=<token> or ?verify=<token>. The token is removed
+# from the address bar at once; it never sets a login state (S-09).
+_params = st.query_params
+if "reset" in _params:
+    _token = _params["reset"]
+    st.query_params.clear()
+    state.clear()
+    state.reset_token = _token
+    state.step = "reset_password"
+elif "verify" in _params:
+    _verified = db.use_token(_params["verify"], "verify")
+    st.query_params.clear()
+    state.clear()
+    if _verified:
+        db.mark_verified(_verified)
+        state.notice = ("success", "Your email address is confirmed. You can log in now.")
+    else:
+        state.notice = ("error", "This confirmation link is invalid or has expired. "
+                                 "Use 'Forgot password?' to get a new link.")
+
 state.setdefault("step", "password")  # password -> mfa_choice -> mail_code | totp_code -> logged_in
-state.setdefault("user", None)
+state.setdefault("user", None)        # also: forgot -> (mail) -> reset_password
 state.setdefault("mfa_method", None)
 state.setdefault("mail_pending", None)  # hash + expiry of the sent code
 state.setdefault("totp_pending", None)  # secret shown during setup, not yet confirmed
-state.setdefault("flash", None)         # one-time success message
+state.setdefault("flash", None)         # one-time success message on the logged-in page
+state.setdefault("notice", None)        # one-time (kind, text) message on the login page
+state.setdefault("reset_token", None)
 
 
 def logout() -> None:
     state.clear()
+
+
+def _lock_message(seconds: int) -> str:
+    """The same text for every address, registered or not (S-06)."""
+    minutes = max(1, math.ceil(seconds / 60))
+    return f"Too many failed attempts. Please try again in {minutes} minute{'s' if minutes > 1 else ''}."
+
+
+def _password_problem(password: str, repeat: str) -> str | None:
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return f"The password needs at least {MIN_PASSWORD_LENGTH} characters."
+    if password != repeat:
+        return "The passwords do not match."
+    return None
+
+
+def _lock_out() -> None:
+    """End the half-finished login and go back to the start page with the lock message."""
+    seconds = db.locked_for(state.user["email"])
+    logout()
+    state.notice = ("error", _lock_message(seconds))
+    st.rerun()
+
+
+def _code_failed(message: str) -> None:
+    """Count a wrong second-factor code against the account (S-05)."""
+    if db.record_failure(state.user["email"]):
+        _lock_out()
+    st.error(message)
+
+
+def _login_done() -> None:
+    db.clear_failures(state.user["email"])
+    db.log_login(state.user["email"], state.mfa_method)
+    state.step = "logged_in"
+    st.rerun()
 
 
 def page_password() -> None:
@@ -188,6 +249,10 @@ def page_password() -> None:
     with form_col:
         _html('<div class="panel-title">Log in</div>'
               '<p class="panel-lede">Step 1 of 3: your password. The second factor follows.</p>')
+        if state.notice:
+            kind, text = state.notice
+            (st.success if kind == "success" else st.error)(text)
+            state.notice = None
         _login_forms()
 
     _html('<div class="moment">Two factors. Built by hand. Attacked on purpose.</div>')
@@ -213,14 +278,29 @@ def _login_forms() -> None:
             password = st.text_input("Password", type="password")
             submitted = st.form_submit_button("Log in", type="primary", use_container_width=True)
         if submitted:
-            user = db.check_password(email, password)
-            if user:
+            # Lockout is counted per address, also for unknown ones: the message
+            # does not reveal whether an account exists (S-05, S-06).
+            locked = db.locked_for(email)
+            user = None if locked else db.check_password(email, password)
+            if locked:
+                st.error(_lock_message(locked))
+            elif user is None:
+                if db.record_failure(email):
+                    st.error(_lock_message(db.locked_for(email)))
+                else:
+                    # Same message for unknown email and wrong password.
+                    st.error("Email or password is wrong.")
+            elif not user["verified"]:
+                # Only shown to someone who knows the password.
+                st.warning("Please confirm your email address first: open the link we sent you. "
+                           "No mail? Use 'Forgot password?' to get a new link.")
+            else:
                 state.user = user
                 state.step = "mfa_choice"
                 st.rerun()
-            else:
-                # Same message for unknown email and wrong password.
-                st.error("Email or password is wrong.")
+        if st.button("Forgot password?"):
+            state.step = "forgot"
+            st.rerun()
 
     with tab_register:
         with st.form("register", clear_on_submit=True):
@@ -229,16 +309,18 @@ def _login_forms() -> None:
             repeat = st.text_input("Repeat password", type="password")
             submitted = st.form_submit_button("Create account", type="primary", use_container_width=True)
         if submitted:
+            problem = _password_problem(password, repeat)
             if "@" not in email or "." not in email.split("@")[-1]:
                 st.error("Please enter a valid email address.")
-            elif len(password) < MIN_PASSWORD_LENGTH:
-                st.error(f"The password needs at least {MIN_PASSWORD_LENGTH} characters.")
-            elif password != repeat:
-                st.error("The passwords do not match.")
-            elif db.create_user(email, password):
-                st.success("Account created. You can log in now.")
+            elif problem:
+                st.error(problem)
             else:
-                st.error("This email address is already registered.")
+                # Same answer whether the address is new or taken (S-06). The mail tells
+                # the difference, and only the owner of the mailbox can read it.
+                created = db.create_user(email, password)
+                account_mail.registration(email, created)
+                st.success("Thank you. We have sent a mail to this address. "
+                           "Open the link in it to confirm your account, then log in.")
 
 
 def send_mail_code() -> bool:
@@ -318,16 +400,16 @@ def _mail_code_form() -> None:
         entered = st.text_input("Code", max_chars=mail_otp.CODE_LENGTH)
         submitted = st.form_submit_button("Verify", type="primary")
     if submitted:
+        if db.locked_for(state.user["email"]):  # e.g. locked from another tab
+            _lock_out()
         result = mail_otp.check(state.mail_pending, entered)
         if result == "ok":
             state.mail_pending = None  # single use (S-03)
-            db.log_login(state.user["email"], state.mfa_method)
-            state.step = "logged_in"
-            st.rerun()
+            _login_done()
         elif result == "expired":
             st.error("The code has expired. Please request a new one.")
         else:
-            st.error("The code is wrong.")
+            _code_failed("The code is wrong.")
     col1, col2 = st.columns(2)
     if col1.button("Send new code"):
         if send_mail_code():
@@ -351,14 +433,14 @@ def page_totp_code() -> None:
             entered = st.text_input("Code", max_chars=totp.DIGITS)
             submitted = st.form_submit_button("Verify", type="primary")
         if submitted:
+            if db.locked_for(state.user["email"]):  # e.g. locked from another tab
+                _lock_out()
             secret, last_step = db.get_totp(state.user["email"])
             step = totp.matching_step(secret, entered, last_step) if secret else None
             if step is not None and db.use_totp_step(state.user["email"], step):
-                db.log_login(state.user["email"], state.mfa_method)
-                state.step = "logged_in"
-                st.rerun()
+                _login_done()
             else:
-                st.error("The code is wrong or has already been used. Wait for the next code.")
+                _code_failed("The code is wrong or has already been used. Wait for the next code.")
         if st.button("Cancel"):
             logout()
             st.rerun()
@@ -447,7 +529,66 @@ def page_logged_in() -> None:
         st.rerun()
 
 
+def page_forgot() -> None:
+    main, side = st.columns([3, 2], gap="large")
+    with side:
+        _html(_card("lilac", "Good to know", "Your second factor stays",
+                    "A reset only changes the password. To log in afterwards you still need "
+                    "your email code or your authenticator app."))
+    with main:
+        minutes = db.TOKEN_SECONDS["reset"] // 60
+        _page_title("Forgot your password?",
+                    "Enter your email address. If an account exists, we send you a link "
+                    "to set a new password.")
+        with st.form("forgot", clear_on_submit=True):
+            email = st.text_input("Email")
+            submitted = st.form_submit_button("Send link", type="primary")
+        if submitted:
+            account_mail.reset_link(email)
+            # Same answer for every address (S-06).
+            st.success(f"If an account exists for this address, we have sent a link. "
+                       f"It is valid for {minutes} minutes and works once.")
+        if st.button("Back to login"):
+            state.step = "password"
+            st.rerun()
+
+
+def page_reset_password() -> None:
+    main, side = st.columns([3, 2], gap="large")
+    with side:
+        _html(_card("lilac", "Good to know", "Your second factor stays",
+                    "After the reset you log in with the new password and your email code "
+                    "or authenticator app, as before."))
+    with main:
+        _page_title("Set a new password", "Choose a new password for your account.")
+        with st.form("reset_password", clear_on_submit=True):
+            password = st.text_input("New password", type="password")
+            repeat = st.text_input("Repeat new password", type="password")
+            submitted = st.form_submit_button("Save password", type="primary")
+        if submitted:
+            problem = _password_problem(password, repeat)
+            # The link is redeemed only after the input is valid, so a typo does not burn it.
+            email = None if problem else db.use_token(state.reset_token, "reset")
+            if problem:
+                st.error(problem)
+            elif email is None:
+                st.error("This link is invalid, already used or expired. "
+                         "Request a new one with 'Forgot password?'.")
+            else:
+                db.set_password(email, password)
+                account_mail.password_changed(email)
+                logout()
+                state.notice = ("success", "Your password was changed. Log in with the new "
+                                           "password and your second factor.")
+                st.rerun()
+        if st.button("Back to login"):
+            logout()
+            st.rerun()
+
+
 PAGES = {
+    "forgot": page_forgot,
+    "reset_password": page_reset_password,
     "password": page_password,
     "mfa_choice": page_mfa_choice,
     "mail_code": page_mail_code,

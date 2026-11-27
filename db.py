@@ -14,6 +14,7 @@ import hmac
 import os
 import secrets
 import sqlite3
+import time
 from datetime import datetime, timezone
 
 from argon2 import PasswordHasher
@@ -100,6 +101,26 @@ def init_db(admin_email: str, admin_password: str) -> None:
         if "totp_secret_enc" not in cols:  # added with the authenticator app
             con.execute("ALTER TABLE users ADD COLUMN totp_secret_enc TEXT")
             con.execute("ALTER TABLE users ADD COLUMN totp_last_step INTEGER")
+        if "verified" not in cols:  # added with email confirmation; old accounts count as confirmed
+            con.execute("ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 1")
+        # Failed attempts per email HMAC, also for unknown addresses, so the lockout
+        # message looks the same whether an account exists or not (S-05, S-06).
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS attempts (
+                   email_hmac   TEXT PRIMARY KEY,
+                   failed       INTEGER NOT NULL DEFAULT 0,
+                   locked_until REAL NOT NULL DEFAULT 0
+               )"""
+        )
+        # Reset and confirmation links: stored only as hashes, single use (S-03, S-07).
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS tokens (
+                   token_hash TEXT PRIMARY KEY,
+                   email_hmac TEXT NOT NULL,
+                   purpose    TEXT NOT NULL,
+                   expires    REAL NOT NULL
+               )"""
+        )
         con.execute(
             """CREATE TABLE IF NOT EXISTS logins (
                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,7 +130,7 @@ def init_db(admin_email: str, admin_password: str) -> None:
                )"""
         )
     if not user_exists(admin_email):
-        create_user(admin_email, admin_password, is_admin=True)
+        create_user(admin_email, admin_password, is_admin=True, verified=True)
 
 
 def user_exists(email: str) -> bool:
@@ -118,15 +139,19 @@ def user_exists(email: str) -> bool:
     return row is not None
 
 
-def create_user(email: str, password: str, is_admin: bool = False) -> bool:
-    """Return False if the email is already taken."""
+def create_user(email: str, password: str, is_admin: bool = False, verified: bool = False) -> bool:
+    """Return False if the email is already taken.
+
+    The password is hashed in both cases, so a taken address does not answer faster.
+    """
+    password_hash = _ph.hash(password)
     try:
         with _connect() as con:
             con.execute(
-                "INSERT INTO users (email_hmac, email_enc, password_hash, is_admin, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (email_hmac(email), _encrypt(email), _ph.hash(password), int(is_admin),
-                 datetime.now(timezone.utc).isoformat(timespec="seconds")),
+                "INSERT INTO users (email_hmac, email_enc, password_hash, is_admin, created_at, verified) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (email_hmac(email), _encrypt(email), password_hash, int(is_admin),
+                 datetime.now(timezone.utc).isoformat(timespec="seconds"), int(verified)),
             )
         return True
     except sqlite3.IntegrityError:
@@ -134,10 +159,10 @@ def create_user(email: str, password: str, is_admin: bool = False) -> bool:
 
 
 def check_password(email: str, password: str) -> dict | None:
-    """Return the user (email, is_admin) if the password is correct, else None."""
+    """Return the user (email, is_admin, verified) if the password is correct, else None."""
     with _connect() as con:
         row = con.execute(
-            "SELECT email_enc, password_hash, is_admin FROM users WHERE email_hmac = ?",
+            "SELECT email_enc, password_hash, is_admin, verified FROM users WHERE email_hmac = ?",
             (email_hmac(email),),
         ).fetchone()
     try:
@@ -146,7 +171,102 @@ def check_password(email: str, password: str) -> dict | None:
         return None
     if row is None:
         return None
-    return {"email": _decrypt(row[0]), "is_admin": bool(row[2])}
+    return {"email": _decrypt(row[0]), "is_admin": bool(row[2]), "verified": bool(row[3])}
+
+
+def set_password(email: str, password: str) -> None:
+    """New password after a reset. Also confirms the address (the user proved access to
+    the mailbox), removes all open reset links and the failed-attempt counter.
+    The authenticator app stays active: a reset must not switch off the second factor (A-06)."""
+    password_hash = _ph.hash(password)
+    key = email_hmac(email)
+    with _connect() as con:
+        con.execute("UPDATE users SET password_hash = ?, verified = 1 WHERE email_hmac = ?",
+                    (password_hash, key))
+        con.execute("DELETE FROM tokens WHERE email_hmac = ? AND purpose = 'reset'", (key,))
+        con.execute("DELETE FROM attempts WHERE email_hmac = ?", (key,))
+
+
+def mark_verified(email: str) -> None:
+    with _connect() as con:
+        con.execute("UPDATE users SET verified = 1 WHERE email_hmac = ?", (email_hmac(email),))
+
+
+# --- Failed attempts and lockout (S-05) ---------------------------------------
+
+MAX_FAILURES = 5
+LOCK_SECONDS = 15 * 60
+# Switched off only for the brute-force experiment without lockout (A-01).
+LOCKOUT_ENABLED = os.environ.get("LOCKOUT_ENABLED", "true").lower() != "false"
+
+
+def locked_for(email: str, now: float | None = None) -> int:
+    """Seconds the address is still locked, 0 if not locked."""
+    if not LOCKOUT_ENABLED:
+        return 0
+    now = time.time() if now is None else now
+    with _connect() as con:
+        row = con.execute("SELECT locked_until FROM attempts WHERE email_hmac = ?",
+                          (email_hmac(email),)).fetchone()
+    return max(0, int(row[0] - now)) if row else 0
+
+
+def record_failure(email: str, now: float | None = None) -> bool:
+    """Count one failed attempt (password or code). Return True if the address is now locked."""
+    now = time.time() if now is None else now
+    key = email_hmac(email)
+    with _connect() as con:
+        con.execute("INSERT OR IGNORE INTO attempts (email_hmac) VALUES (?)", (key,))
+        con.execute("UPDATE attempts SET failed = failed + 1 WHERE email_hmac = ?", (key,))
+        failed = con.execute("SELECT failed FROM attempts WHERE email_hmac = ?", (key,)).fetchone()[0]
+        if LOCKOUT_ENABLED and failed >= MAX_FAILURES:
+            con.execute("UPDATE attempts SET failed = 0, locked_until = ? WHERE email_hmac = ?",
+                        (now + LOCK_SECONDS, key))
+            return True
+    return False
+
+
+def clear_failures(email: str) -> None:
+    """Only after a full login (both factors). After the password alone this would let an
+    attacker who knows the password reset the counter and guess codes forever."""
+    with _connect() as con:
+        con.execute("DELETE FROM attempts WHERE email_hmac = ?", (email_hmac(email),))
+
+
+# --- Single-use links: password reset and email confirmation (F-10, S-07) ------
+
+TOKEN_SECONDS = {"reset": 30 * 60, "verify": 24 * 60 * 60}
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_token(email: str, purpose: str) -> str:
+    """Return a new random token; only its hash is stored. A new reset link
+    makes older reset links of the same account invalid."""
+    token = secrets.token_urlsafe(32)
+    key = email_hmac(email)
+    with _connect() as con:
+        con.execute("DELETE FROM tokens WHERE email_hmac = ? AND purpose = ?", (key, purpose))
+        con.execute("INSERT INTO tokens (token_hash, email_hmac, purpose, expires) VALUES (?, ?, ?, ?)",
+                    (_token_hash(token), key, purpose, time.time() + TOKEN_SECONDS[purpose]))
+    return token
+
+
+def use_token(token: str, purpose: str) -> str | None:
+    """Redeem a token once. Return the account's email, or None if unknown, used or expired."""
+    th = _token_hash(token or "")
+    with _connect() as con:
+        row = con.execute(
+            "SELECT t.expires, u.email_enc FROM tokens t JOIN users u ON u.email_hmac = t.email_hmac "
+            "WHERE t.token_hash = ? AND t.purpose = ?", (th, purpose)).fetchone()
+        # Delete first: only the request that actually removed the row may use it (S-03).
+        deleted = con.execute("DELETE FROM tokens WHERE token_hash = ? AND purpose = ?",
+                              (th, purpose)).rowcount
+    if not row or deleted != 1 or time.time() > row[0]:
+        return None
+    return _decrypt(row[1])
 
 
 def list_users() -> list[tuple]:

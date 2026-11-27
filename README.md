@@ -54,6 +54,8 @@ flowchart LR
 
 The current prototype offers password login, registration of new users and the second factor by mail: a 6-digit code is sent by email, is valid for 5 minutes and can be used only once. The second factor by app (TOTP, e.g. with Ente Auth) is set up after a first login with mail: scan the QR code on the logged-in page and confirm one code.
 
+New accounts must be confirmed with a link sent by email before the first login. "Forgot password?" sends a reset link (valid for 30 minutes, single use); the reset changes only the password, the second factor stays active. After 5 failed attempts (password or code) the address is locked for 15 minutes; set `LOCKOUT_ENABLED=false` only for the brute-force experiment.
+
 **With Docker** (requires Docker with Docker Compose):
 
 ```bash

@@ -40,15 +40,21 @@ def check(pending: dict | None, entered: str) -> str:
     return "wrong"
 
 
-def send(to: str, code: str) -> None:
+def send_mail(to: str, subject: str, body: str) -> None:
     msg = EmailMessage()
-    msg["Subject"] = f"Your login code: {code}"
+    msg["Subject"] = subject
     msg["From"] = MAIL_FROM
     msg["To"] = to
-    msg.set_content(
-        f"Your login code is {code}\n\n"
-        f"It is valid for {VALID_SECONDS // 60} minutes and can be used only once.\n"
-        "If you did not try to log in, someone knows your password: change it."
-    )
+    msg.set_content(body)
     with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10) as smtp:
         smtp.send_message(msg)
+
+
+def send(to: str, code: str) -> None:
+    send_mail(
+        to,
+        f"Your login code: {code}",
+        f"Your login code is {code}\n\n"
+        f"It is valid for {VALID_SECONDS // 60} minutes and can be used only once.\n"
+        "If you did not try to log in, someone knows your password: change it.",
+    )

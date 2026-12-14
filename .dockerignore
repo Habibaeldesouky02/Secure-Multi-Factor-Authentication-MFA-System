@@ -4,3 +4,7 @@ data
 .env
 __pycache__
 .venv
+tests
+presentation
+graphify-out
+*.md

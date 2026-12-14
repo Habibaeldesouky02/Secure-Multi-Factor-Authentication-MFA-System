@@ -4,12 +4,13 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DB_PATH: /app/data/mfa.db
+      DB_PATH: /app/data/mfa.db   # fixed inside the container; on the host: ./data/mfa.db
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@mfa.local}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
       APP_SECRET_KEY: ${APP_SECRET_KEY:-}
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
+      MAIL_FROM: ${MAIL_FROM:-Secure MFA Login <no-reply@mfa.local>}
       APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8000}
       LOCKOUT_ENABLED: ${LOCKOUT_ENABLED:-true}
     volumes:

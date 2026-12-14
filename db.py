@@ -1,4 +1,4 @@
-"""SQLite storage for user accounts.
+"""SQLite storage: user accounts, failed attempts, single-use links and the event log.
 
 Nothing is stored in plaintext:
 - password:  Argon2id hash (cannot be reversed)
@@ -121,14 +121,22 @@ def init_db(admin_email: str, admin_password: str) -> None:
                    expires    REAL NOT NULL
                )"""
         )
+        # Event log (F-07): logins, failed attempts, lockouts and account changes. Keyed by
+        # the email HMAC, also for unknown addresses, so no plaintext address is stored.
         con.execute(
-            """CREATE TABLE IF NOT EXISTS logins (
+            """CREATE TABLE IF NOT EXISTS events (
                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-                   email_hmac TEXT NOT NULL REFERENCES users(email_hmac),
-                   method     TEXT NOT NULL,
-                   logged_in  TEXT NOT NULL
+                   at         TEXT NOT NULL,
+                   email_hmac TEXT,
+                   event      TEXT NOT NULL,
+                   method     TEXT
                )"""
         )
+        tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        if "logins" in tables:  # older schema: only successful logins
+            con.execute("INSERT INTO events (at, email_hmac, event, method) "
+                        "SELECT logged_in, email_hmac, 'login_ok', method FROM logins ORDER BY id")
+            con.execute("DROP TABLE logins")
     if not user_exists(admin_email):
         create_user(admin_email, admin_password, is_admin=True, verified=True)
 
@@ -211,10 +219,12 @@ def locked_for(email: str, now: float | None = None) -> int:
     return max(0, int(row[0] - now)) if row else 0
 
 
-def record_failure(email: str, now: float | None = None) -> bool:
-    """Count one failed attempt (password or code). Return True if the address is now locked."""
+def record_failure(email: str, method: str | None = None, now: float | None = None) -> bool:
+    """Count and log one failed attempt: the password if method is None, otherwise a code
+    of that second factor ("Mail" or "App"). Return True if the address is now locked."""
     now = time.time() if now is None else now
     key = email_hmac(email)
+    locked = False
     with _connect() as con:
         con.execute("INSERT OR IGNORE INTO attempts (email_hmac) VALUES (?)", (key,))
         con.execute("UPDATE attempts SET failed = failed + 1 WHERE email_hmac = ?", (key,))
@@ -222,8 +232,11 @@ def record_failure(email: str, now: float | None = None) -> bool:
         if LOCKOUT_ENABLED and failed >= MAX_FAILURES:
             con.execute("UPDATE attempts SET failed = 0, locked_until = ? WHERE email_hmac = ?",
                         (now + LOCK_SECONDS, key))
-            return True
-    return False
+            locked = True
+    log_event(email, "code_fail" if method else "password_fail", method)
+    if locked:
+        log_event(email, "lockout", method)
+    return locked
 
 
 def clear_failures(email: str) -> None:
@@ -277,26 +290,58 @@ def list_users() -> list[tuple]:
     return [(_decrypt(enc), is_admin, created) for enc, is_admin, created in rows]
 
 
-def log_login(email: str, method: str) -> None:
-    """Record a successful login (password and second factor)."""
+# --- Event log (F-07) -----------------------------------------------------------
+
+EVENTS = {
+    "login_ok":        "Login complete (password and second factor)",
+    "password_fail":   "Wrong email or password",
+    "code_fail":       "Wrong second-factor code",
+    "code_expired":    "Email code entered after it expired",
+    "lockout":         "Address locked after too many failed attempts",
+    "login_blocked":   "Attempt while the address was locked",
+    "mail_code_sent":  "Email code sent",
+    "logout":          "Logout",
+    "registered":      "New account created",
+    "register_taken":  "Registration with an address that already has an account",
+    "email_verified":  "Email address confirmed",
+    "reset_requested": "Password reset link requested",
+    "password_reset":  "Password changed with a reset link",
+    "totp_enabled":    "Authenticator app set up",
+}
+
+
+def log_event(email: str | None, event: str, method: str | None = None) -> None:
+    """Append one event. Time in UTC with milliseconds, precise enough to measure guess
+    rates (A-01). Never pass passwords or codes here (S-01)."""
+    if event not in EVENTS:
+        raise ValueError(f"unknown event {event!r}")
     with _connect() as con:
         con.execute(
-            "INSERT INTO logins (email_hmac, method, logged_in) VALUES (?, ?, ?)",
-            (email_hmac(email), method, datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            "INSERT INTO events (at, email_hmac, event, method) VALUES (?, ?, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+             email_hmac(email) if email else None, event, method),
         )
 
 
-def list_logins(email: str | None = None) -> list[tuple]:
-    """Newest first. All logins if email is None, otherwise only that account's."""
-    sql = ("SELECT u.email_enc, l.method, l.logged_in FROM logins l "
-           "JOIN users u ON u.email_hmac = l.email_hmac")
+def list_events(email: str | None = None, limit: int = 200) -> list[tuple]:
+    """Newest first: (time, account, event, method). All events if email is None.
+    The account is shown as "unknown address" if no account has this address."""
+    sql = ("SELECT e.at, u.email_enc, e.event, e.method FROM events e "
+           "LEFT JOIN users u ON u.email_hmac = e.email_hmac")
     args: tuple = ()
     if email is not None:
-        sql += " WHERE l.email_hmac = ?"
+        sql += " WHERE e.email_hmac = ?"
         args = (email_hmac(email),)
     with _connect() as con:
-        rows = con.execute(sql + " ORDER BY l.id DESC", args).fetchall()
-    return [(_decrypt(enc), method, ts) for enc, method, ts in rows]
+        rows = con.execute(sql + " ORDER BY e.id DESC LIMIT ?", args + (limit,)).fetchall()
+    return [(at, _decrypt(enc) if enc else "unknown address", event, method or "")
+            for at, enc, event, method in rows]
+
+
+def count_events(email: str, event: str) -> int:
+    with _connect() as con:
+        return con.execute("SELECT COUNT(*) FROM events WHERE email_hmac = ? AND event = ?",
+                           (email_hmac(email), event)).fetchone()[0]
 
 
 def get_totp(email: str) -> tuple[str | None, int | None]:

@@ -8,6 +8,7 @@ import os
 
 import streamlit as st
 
+import config  # noqa: F401  (loads .env; must come before the modules that read settings)
 import account_mail
 import db
 import mail_otp
@@ -175,6 +176,7 @@ elif "verify" in _params:
     state.clear()
     if _verified:
         db.mark_verified(_verified)
+        db.log_event(_verified, "email_verified")
         state.notice = ("success", "Your email address is confirmed. You can log in now.")
     else:
         state.notice = ("error", "This confirmation link is invalid or has expired. "
@@ -218,14 +220,14 @@ def _lock_out() -> None:
 
 def _code_failed(message: str) -> None:
     """Count a wrong second-factor code against the account (S-05)."""
-    if db.record_failure(state.user["email"]):
+    if db.record_failure(state.user["email"], state.mfa_method):
         _lock_out()
     st.error(message)
 
 
 def _login_done() -> None:
     db.clear_failures(state.user["email"])
-    db.log_login(state.user["email"], state.mfa_method)
+    db.log_event(state.user["email"], "login_ok", state.mfa_method)
     state.step = "logged_in"
     st.rerun()
 
@@ -283,6 +285,7 @@ def _login_forms() -> None:
             locked = db.locked_for(email)
             user = None if locked else db.check_password(email, password)
             if locked:
+                db.log_event(email, "login_blocked")
                 st.error(_lock_message(locked))
             elif user is None:
                 if db.record_failure(email):
@@ -318,6 +321,7 @@ def _login_forms() -> None:
                 # Same answer whether the address is new or taken (S-06). The mail tells
                 # the difference, and only the owner of the mailbox can read it.
                 created = db.create_user(email, password)
+                db.log_event(email, "registered" if created else "register_taken")
                 account_mail.registration(email, created)
                 st.success("Thank you. We have sent a mail to this address. "
                            "Open the link in it to confirm your account, then log in.")
@@ -332,6 +336,7 @@ def send_mail_code() -> bool:
         st.error(f"The email could not be sent ({exc.__class__.__name__}). Is the mail server running?")
         return False
     state.mail_pending = pending
+    db.log_event(state.user["email"], "mail_code_sent", "Mail")
     return True
 
 
@@ -401,12 +406,14 @@ def _mail_code_form() -> None:
         submitted = st.form_submit_button("Verify", type="primary")
     if submitted:
         if db.locked_for(state.user["email"]):  # e.g. locked from another tab
+            db.log_event(state.user["email"], "login_blocked", state.mfa_method)
             _lock_out()
         result = mail_otp.check(state.mail_pending, entered)
         if result == "ok":
             state.mail_pending = None  # single use (S-03)
             _login_done()
         elif result == "expired":
+            db.log_event(state.user["email"], "code_expired", "Mail")
             st.error("The code has expired. Please request a new one.")
         else:
             _code_failed("The code is wrong.")
@@ -434,6 +441,7 @@ def page_totp_code() -> None:
             submitted = st.form_submit_button("Verify", type="primary")
         if submitted:
             if db.locked_for(state.user["email"]):  # e.g. locked from another tab
+                db.log_event(state.user["email"], "login_blocked", state.mfa_method)
                 _lock_out()
             secret, last_step = db.get_totp(state.user["email"])
             step = totp.matching_step(secret, entered, last_step) if secret else None
@@ -472,6 +480,7 @@ def page_totp_setup() -> None:
             step = totp.matching_step(secret, entered, None)
             if step is not None:
                 db.enable_totp(email, secret, step)
+                db.log_event(email, "totp_enabled", "App")
                 state.totp_pending = None
                 state.flash = "Authenticator app activated. Next time you can log in with App."
                 state.step = "logged_in"
@@ -488,12 +497,12 @@ def page_logged_in() -> None:
     _topbar(2)
     _page_title("You are logged in", f"Welcome, <b>{html.escape(state.user['email'])}</b>. "
                 "Both factors were verified and your session is active.")
-    own_logins = db.list_logins(state.user["email"])
+    login_count = db.count_events(state.user["email"], "login_ok")
     t1, t2, t3 = st.columns(3, gap="medium")
     t1.markdown(f'<div class="tile blue"><div class="k">Second factor</div>'
                 f'<div class="v">{state.mfa_method}</div></div>', unsafe_allow_html=True)
     t2.markdown(f'<div class="tile lilac"><div class="k">Your logins</div>'
-                f'<div class="v">{len(own_logins)}</div></div>', unsafe_allow_html=True)
+                f'<div class="v">{login_count}</div></div>', unsafe_allow_html=True)
     t3.markdown(f'<div class="tile green"><div class="k">Role</div>'
                 f'<div class="v">{"Admin" if state.user["is_admin"] else "User"}</div></div>',
                 unsafe_allow_html=True)
@@ -515,16 +524,20 @@ def page_logged_in() -> None:
             for e, a, c in db.list_users()
         ])
     if state.user["is_admin"]:
-        st.subheader("Admin: all logins")
-        logins = db.list_logins()
+        st.subheader("Admin: event log")
+        st.caption("Logins, failed attempts, lockouts and account changes of all addresses, newest first.")
+        events = db.list_events()
     else:
-        st.subheader("Your logins")
-        logins = own_logins
-    st.table([
-        {"Time (UTC)": ts, "Account": e, "Second factor": m}
-        for e, m, ts in logins
-    ])
+        st.subheader("Your account activity")
+        st.caption("Logins, failed attempts and lockouts for your address, newest first.")
+        events = db.list_events(state.user["email"])
+    st.dataframe(
+        [{"Time (UTC)": at, "Account": acc, "Event": db.EVENTS[ev], "Factor": m}
+         for at, acc, ev, m in events],
+        hide_index=True, use_container_width=True,
+    )
     if st.button("Log out"):
+        db.log_event(state.user["email"], "logout", state.mfa_method)
         logout()
         st.rerun()
 
@@ -544,6 +557,7 @@ def page_forgot() -> None:
             email = st.text_input("Email")
             submitted = st.form_submit_button("Send link", type="primary")
         if submitted:
+            db.log_event(email, "reset_requested")
             account_mail.reset_link(email)
             # Same answer for every address (S-06).
             st.success(f"If an account exists for this address, we have sent a link. "
@@ -576,6 +590,7 @@ def page_reset_password() -> None:
                          "Request a new one with 'Forgot password?'.")
             else:
                 db.set_password(email, password)
+                db.log_event(email, "password_reset")
                 account_mail.password_changed(email)
                 logout()
                 state.notice = ("success", "Your password was changed. Log in with the new "

@@ -1,4 +1,4 @@
-"""Lockout (S-05), reset and confirmation links (F-10, S-03, S-07).
+"""Lockout (S-05), reset and confirmation links (F-10, S-03, S-07), event log (F-07).
 
 Run with: python -m unittest discover tests
 """
@@ -70,6 +70,39 @@ class TokenTest(unittest.TestCase):
         db.enable_totp("user@test.local", "JBSWY3DPEHPK3PXP", 1)
         db.set_password("user@test.local", "new-password")
         self.assertEqual(db.get_totp("user@test.local")[0], "JBSWY3DPEHPK3PXP")  # A-06
+
+
+class EventLogTest(unittest.TestCase):
+    def setUp(self):
+        with db._connect() as con:
+            con.execute("DELETE FROM events")
+            con.execute("DELETE FROM attempts")
+
+    def test_failures_and_lockout_are_logged(self):
+        for _ in range(db.MAX_FAILURES - 1):
+            db.record_failure("admin@test.local")
+        db.record_failure("admin@test.local", "Mail")
+        events = [(ev, m) for _, _, ev, m in db.list_events("admin@test.local")]
+        # newest first: the fifth failure (a mail code) caused the lockout
+        self.assertEqual(events[:2], [("lockout", "Mail"), ("code_fail", "Mail")])
+        self.assertEqual(events[2:], [("password_fail", "")] * (db.MAX_FAILURES - 1))
+        db.clear_failures("admin@test.local")
+
+    def test_unknown_address_is_not_stored_in_plaintext(self):
+        db.record_failure("nobody@test.local")
+        self.assertEqual(db.list_events("nobody@test.local")[0][1], "unknown address")
+        with db._connect() as con:
+            dump = "\n".join(con.iterdump())
+        self.assertNotIn("nobody@test.local", dump)
+        db.clear_failures("nobody@test.local")
+
+    def test_logins_are_counted(self):
+        db.log_event("admin@test.local", "login_ok", "App")
+        db.log_event("admin@test.local", "logout", "App")
+        self.assertEqual(db.count_events("admin@test.local", "login_ok"), 1)
+        self.assertEqual(db.list_events()[0][1:], ("admin@test.local", "logout", "App"))
+        with self.assertRaises(ValueError):
+            db.log_event("admin@test.local", "no-such-event")
 
 
 if __name__ == "__main__":

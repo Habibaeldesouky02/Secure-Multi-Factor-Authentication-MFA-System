@@ -16,8 +16,9 @@ Many applications hand authentication over to an external provider and treat it 
 2. **Choose the second factor.** The user picks **app** or **mail**.
    - **Mail:** a 6-digit code is sent by email and is valid for 5 minutes.
    - **App:** the user enters the current code from an authenticator app (e.g. TOTP, RFC 6238, implemented by us).
-3. **Code check.** The code is accepted only once and only while valid. Failed attempts are counted per account in the database; after 5 failures the account is locked or delayed.
+3. **Code check.** The code is accepted only once and only while valid. Failed attempts are counted per address in the database; after 5 failures the address is locked for 15 minutes.
 4. **Session.** The login state is kept on the server in the Streamlit session (`st.session_state`) and is set only after both factors have been checked. Logging out clears it.
+5. **Event log.** Logins, failed attempts, lockouts and account changes are written to the database. Admins see all events, users see their own.
 
 ```mermaid
 flowchart LR
@@ -40,6 +41,8 @@ flowchart LR
 - Cryptographically secure OTPs that expire
 - Second factor delivered out of band (email or app)
 - Multi-step session handling with `st.session_state`
+- Lockout after 5 failed attempts, also across tabs and sessions
+- Event log of logins, failed attempts and lockouts
 - Self-contained, with a local SQLite database and no external identity provider
 
 ## Tech stack
@@ -68,8 +71,15 @@ docker compose up --build
 **Without Docker** (requires Python 3.12, as in the Docker image, and [Mailpit](https://mailpit.axllent.org/) running locally on its default ports):
 
 ```bash
+cp .env.example .env    # optional: the app reads it at start
 pip install -r requirements.txt
 streamlit run app.py --server.port 8000
+```
+
+**Tests:**
+
+```bash
+python -m unittest discover tests
 ```
 
 - Application: http://localhost:8000 (use `localhost`, not `0.0.0.0`)
@@ -77,7 +87,43 @@ streamlit run app.py --server.port 8000
 - Mailpit (received emails, including the login codes): http://localhost:8025
 
 ### Configuration
-Credentials for the email/OTP App gateway, such as an SMTP login or an app, belong in `.streamlit/secrets.toml` and never in the source code. Add this file to `.gitignore` so it is never pushed to GitHub.
+
+All settings come from a `.env` file in the project folder; [.env.example](.env.example) lists them. Docker Compose reads it, and without Docker `config.py` loads it at start. `.env` is in `.gitignore`, so real values (SMTP login, secret key) never reach the repository.
+
+| Setting | Purpose |
+|---|---|
+| `DB_PATH` | SQLite database file, default `data/mfa.db` |
+| `APP_SECRET_KEY` | Key for the email HMAC and encryption; keep it together with the database |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Admin account, created with a new database |
+| `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM` | Mail server, Mailpit by default |
+| `APP_BASE_URL` | Address in the reset and confirmation links |
+| `LOCKOUT_ENABLED` | `false` only for the brute-force experiment (A-01) |
+
+### Database
+
+One SQLite file (`data/mfa.db`) with these tables:
+
+| Table | Contents |
+|---|---|
+| `users` | Email as HMAC and encrypted copy, Argon2id password hash, encrypted TOTP secret, last used TOTP step |
+| `attempts` | Failed attempts and lock time per address |
+| `tokens` | Reset and confirmation links, only as SHA-256 hashes |
+| `events` | Event log: time, address HMAC, event, second factor |
+
+The database and `data/secret.key` are not in the repository. Without the key the email addresses in the database cannot be read.
+
+## Project structure
+
+| File | Purpose |
+|---|---|
+| `app.py` | Streamlit pages and login flow |
+| `config.py` | Loads `.env` |
+| `db.py` | Storage: accounts, lockout, links, event log |
+| `mail_otp.py` | Email code and sending mail |
+| `account_mail.py` | Confirmation, reset and notice mails |
+| `totp.py` | TOTP after RFC 6238, QR code |
+| `tests/` | Unit tests |
+| `presentation/` | Slides (LaTeX Beamer) |
 
 ## Learning objectives
 

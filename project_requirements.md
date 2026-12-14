@@ -32,7 +32,7 @@ flowchart LR
 | Component | Technology | Purpose |
 |---|---|---|
 | Application | Python with Streamlit | User interface and all logic: registration, password check, generating and checking OTPs, lockouts. The state of the multi-step login (current step, pending email OTP, expiry time) is kept in `st.session_state`. |
-| Storage | Database (e.g. SQLite) or a file, not yet decided | Users, password hashes, TOTP seeds, failed attempts, used TOTP time steps, log |
+| Storage | SQLite (`data/mfa.db`, path set in `.env`) | Users, password hashes, TOTP seeds, failed attempts, used TOTP time steps, event log |
 | Mail server | [Mailpit](https://mailpit.axllent.org/) | Catches all mail locally and shows it in the browser. No domain needed, nothing leaves the machine. Test scripts can read the codes automatically through its REST API. |
 
 `st.session_state` only lives as long as one browser session. Anything that must survive a new tab or a new session (failed-attempt counters, lockouts, used TOTP time steps) is therefore kept in the storage, not in `st.session_state` (see S-05).
@@ -56,7 +56,7 @@ If we use Docker, everything is started from **one** `docker-compose.yml` with `
 | `relay` (later) | Phishing proxy for attack A-03, started only when needed via a Compose profile | `localhost:8080` |
 
 - Mailpit is a **separate container** but **part of the same Compose file**. The app reaches it via the service name `mailpit` on the internal Docker network.
-- Settings for Docker Compose come from a `.env` file that is not in the repository. A `.env.example` without real values is in the repository.
+- Settings come from a `.env` file that is not in the repository, with and without Docker. A `.env.example` without real values is in the repository.
 
 ### Login flow
 
@@ -109,7 +109,7 @@ This part matters for the analysis: if a reset by email also resets the second f
 | S-05 | Count failed attempts per account in the storage (database or file) and lock or delay after 5 failures; a new tab or a new session does not reset the counter |
 | S-06 | Error messages do not reveal whether a username or email address exists |
 | S-07 | Store backup codes and reset tokens only as hashes |
-| S-08 | Credentials (SMTP login etc.) are kept in `.streamlit/secrets.toml`, which is listed in `.gitignore` and never in the source code |
+| S-08 | Credentials (SMTP login, secret key etc.) are kept in `.env`, which is listed in `.gitignore` and never in the source code |
 | S-09 | The login state is set only in `st.session_state` on the server and only after both factors succeeded; no login data in URL parameters or browser storage |
 
 ## 6. Attacks and tests
@@ -188,7 +188,7 @@ We develop the application in stages. Each stage ends with a working state on `m
 
 | Stage | Contents | Requirements | Done when … | Due |
 |---|---|---|---|---|
-| **0 – Foundation** | Project structure, empty Streamlit app, storage layout, Mailpit, `.streamlit/secrets.toml` template, test setup; optionally `docker-compose.yml` | S-08 | The start page loads and a test email arrives in Mailpit. Also: direction agreed with Prof. Seedorf, roles assigned. | 16 Nov 2026 |
+| **0 – Foundation** | Project structure, empty Streamlit app, storage layout, Mailpit, `.env.example` template, test setup; optionally `docker-compose.yml` | S-08 | The start page loads and a test email arrives in Mailpit. Also: direction agreed with Prof. Seedorf, roles assigned. | 16 Nov 2026 |
 | **1 – Password login** | Registration, password login, session handling, logout | F-01, F-02, F-06, S-01, S-06, S-09 | A user can register, log in and log out. The storage contains only the Argon2id hash. | 23 Nov 2026 |
 | **2 – Email OTP** | Generate code, send by email, verify; selection page for the second factor | F-03, F-04, S-02, S-03, S-04 | Login is only possible with password **and** a valid email code. Expired and already-used codes are rejected. | 30 Nov 2026 |
 | **3 – TOTP** (parallel to 2) | TOTP per RFC 6238, setup via QR code | F-05, S-02, S-04 | The RFC test vectors pass, and login works with a real authenticator app. | 30 Nov 2026 |
@@ -203,7 +203,6 @@ According to the course schedule there are no sessions between 21 Dec and 11 Jan
 ## 9. Open points
 
 - Role assignment
-- Storage: database (e.g. SQLite) or file
 - Tool for the relay attack (A-03)
 
-**Decided:** application with Streamlit; local mail server with Mailpit; Docker is optional (we might use it, it is not required); no SMS; no user study.
+**Decided:** application with Streamlit; storage in SQLite; settings in `.env`; local mail server with Mailpit; Docker is optional (we might use it, it is not required); no SMS; no user study.
